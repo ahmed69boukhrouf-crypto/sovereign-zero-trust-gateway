@@ -1,6 +1,7 @@
 node_modules/
 data/
 dist/
+pilot/
 .env.sovereign
 *.exe
 *.log
