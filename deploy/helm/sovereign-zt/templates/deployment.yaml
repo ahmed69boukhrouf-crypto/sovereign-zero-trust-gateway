@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-sovereign-zt
+  labels:
+    app: sovereign-zt
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: sovereign-zt
+  template:
+    metadata:
+      labels:
+        app: sovereign-zt
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: control-plane
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.service.controlPlanePort }}
+          env:
+            - name: ZT_HOST
+              value: "0.0.0.0"
+            - name: ZT_PORT
+              value: "{{ .Values.service.controlPlanePort }}"
+            - name: ZT_TLS
+              value: "{{ .Values.env.ztTls }}"
+            - name: ZT_PG_URL
+              value: "{{ .Values.env.ztPgUrl }}"
+            - name: ZT_REDIS_HOST
+              value: "{{ .Values.env.ztRedisHost }}"
+            - name: ZT_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.adminKeySecretName }}
+                  key: adminKey
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+        - name: go-dataplane
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["/usr/local/bin/sovereign-dataplane"]
+          ports:
+            - containerPort: {{ .Values.service.goDataPlanePort }}
+            - containerPort: {{ .Values.service.sshBastionPort }}
+          env:
+            - name: ZT_GO_ADDR
+              value: "0.0.0.0:{{ .Values.service.goDataPlanePort }}"
+            - name: ZT_UPSTREAM
+              value: "http://127.0.0.1:{{ .Values.service.controlPlanePort }}"
+            - name: ZT_SSH_BASTION_ADDR
+              value: "0.0.0.0:{{ .Values.service.sshBastionPort }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true

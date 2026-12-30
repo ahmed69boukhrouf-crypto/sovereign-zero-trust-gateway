@@ -1,0 +1,26 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway
+  tag: "1.2.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  controlPlanePort: 8443
+  goDataPlanePort: 8444
+  sshBastionPort: 2222
+
+env:
+  ztTls: "true"
+  ztPgUrl: ""
+  ztRedisHost: ""
+  adminKeySecretName: "sovereign-zt-secrets"
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi

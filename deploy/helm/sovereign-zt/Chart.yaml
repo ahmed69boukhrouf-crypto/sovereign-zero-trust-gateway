@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sovereign-zt
+description: Sovereign Zero-Trust & Auto Kill-Switch Gateway (Go Data Plane + Node Control Plane)
+type: application
+version: 1.2.0
+appVersion: "1.2.0"
