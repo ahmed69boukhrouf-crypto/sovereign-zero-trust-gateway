@@ -61,11 +61,11 @@ npm run package:offline
 
 ---
 
-## Sovereign Regulatory Alignment (`CNDP Loi 09-08` • `DGSSI` • `NIS2` • `GDPR`)
+## Sovereign Regulatory Alignment (`CNDP Law 09-08` • `DGSSI` • `NIS2` • `GDPR`)
 
 | Framework | Requirement | How Sovereign Zero-Trust Gateway (`v1.4.0`) Delivers |
 |---|---|---|
-| **Morocco `CNDP (Loi 09-08)`** | Data sovereignty & strict personal data residency | `100% On-Premise / Air-Gapped` — zero keys, sessions, or traffic routed through foreign clouds |
+| **Morocco `CNDP (Law 09-08)`** | Data sovereignty & strict personal data residency | `100% On-Premise / Air-Gapped` — zero keys, sessions, or traffic routed through foreign clouds |
 | **Morocco `DGSSI`** | Privileged access control, network isolation & auditability | Isolated Management Plane (`ZT_ADMIN_PORT`), `JIT` access, `SSH-2.0` / `TLS SQL` / `MongoDB` / `K8s` guards, `SHA-256` audit chain |
 | **EU `NIS2` & `GDPR`** | Supply-chain risk control, encryption & rapid incident containment | Strict Vendor Isolation, `CISA KEV` Threat Intel, `AES-256-GCM` + `SoftHSM`, `< 3ms` `Auto Kill-Switch` & `SIEM Syslog` export |
 
