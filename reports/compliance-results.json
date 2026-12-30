@@ -1,0 +1,71 @@
+{
+  "generatedAt": "2026-12-30T15:07:54.481Z",
+  "summary": {
+    "total": 10,
+    "passed": 10,
+    "failed": 0,
+    "scorePercent": 100
+  },
+  "checks": [
+    {
+      "standard": "NIST SP 800-207",
+      "controlId": "ZTA-T1/T2",
+      "title": "All resources mediated & TLS/Cryptographic identity enforced",
+      "status": "PASS"
+    },
+    {
+      "standard": "NIST SP 800-207",
+      "controlId": "ZTA-T3/T4",
+      "title": "Per-session dynamic JIT & Least-Privilege Policy enforcement",
+      "status": "PASS"
+    },
+    {
+      "standard": "NIST SP 800-207",
+      "controlId": "ZTA-T5/T6",
+      "title": "Continuous risk monitoring & Auto Kill-Switch containment",
+      "status": "PASS"
+    },
+    {
+      "standard": "NIST SP 800-207",
+      "controlId": "ZTA-T7",
+      "title": "Tamper-evident telemetry & SIEM exportability",
+      "status": "PASS"
+    },
+    {
+      "standard": "OWASP ASVS L2",
+      "controlId": "V2.7/V3.4",
+      "title": "HttpOnly + SameSite=Strict Admin Cookie & CSRF protection",
+      "status": "PASS"
+    },
+    {
+      "standard": "OWASP ASVS L2",
+      "controlId": "V5.3/V14.4",
+      "title": "Security headers & OWASP Virtual Patching (SQLi/XSS/XXE/JNDI)",
+      "status": "PASS"
+    },
+    {
+      "standard": "OWASP ASVS L3",
+      "controlId": "V6.4",
+      "title": "Non-exportable HSM Vault with zero-downtime key rotation",
+      "status": "PASS"
+    },
+    {
+      "standard": "Chaos Resilience",
+      "controlId": "RES-01",
+      "title": "Graceful 502 failover on unreachable upstream (zero crash)",
+      "status": "PASS"
+    },
+    {
+      "standard": "Chaos Resilience",
+      "controlId": "RES-02",
+      "title": "Rate-Limit Flood protection (HTTP 429) & Auto-Containment",
+      "status": "PASS"
+    },
+    {
+      "standard": "Chaos Resilience",
+      "controlId": "RES-03",
+      "title": "Oversized payload flood rejection (HTTP 413)",
+      "status": "PASS"
+    }
+  ]
+}

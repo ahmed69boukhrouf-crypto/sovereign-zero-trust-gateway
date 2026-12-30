@@ -12,6 +12,8 @@
     "test": "node --test test/gateway.test.js test/enterprise.test.js test/enterprise-ha.test.js",
     "demo:lab": "node scripts/demo-lab.js",
     "security:redteam": "node scripts/red-team.js",
+    "audit:compliance": "node scripts/compliance-audit.js",
+    "sbom:generate": "node scripts/generate-sbom.js",
     "perf:load": "node scripts/load-test.js",
     "package:offline": "node scripts/package-offline.js"
   },

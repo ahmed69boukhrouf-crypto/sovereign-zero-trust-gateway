@@ -18,6 +18,12 @@ jobs:
         run: npm test
       - name: Run Automated Red-Team Security Audit
         run: npm run security:redteam
+      - name: Run NIST 800-207 & OWASP ASVS Compliance Audit
+        run: npm run audit:compliance
+      - name: Generate CycloneDX 1.5 SBOM & Run SCA Audit
+        run: |
+          npm run sbom:generate
+          npm audit
       - name: Build & Verify Offline Sovereign Bundle
         run: npm run package:offline
 
