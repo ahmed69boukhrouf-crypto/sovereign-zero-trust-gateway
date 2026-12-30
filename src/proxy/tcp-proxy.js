@@ -19,6 +19,13 @@ const DANGEROUS_SSH_PATTERNS = [
   { id: 'SSH-GUARD-REVSHELL', pattern: /\b(nc|ncat|bash)\s+.*(-e\s+\/bin\/|\/dev\/tcp\/)/i },
 ];
 
+// Destructive / injection MongoDB & NoSQL operations blocked in MongoDB Guard mode
+const DANGEROUS_MONGO_PATTERNS = [
+  { id: 'MONGO-GUARD-DROP-DB', pattern: /\b(dropDatabase|dropCollection|drop\s*\(\s*\))\b/i },
+  { id: 'MONGO-GUARD-WHERE-JS', pattern: /(\$where\b|db\.eval\s*\()/i },
+  { id: 'MONGO-GUARD-DELETE-ALL', pattern: /\bdeleteMany\s*\(\s*\{\s*\}\s*\)/i },
+];
+
 /**
  * Zero-Trust Non-HTTP Protocol Proxy (TCP / SSH / PostgreSQL / RDP) with Full Session Recording
  * and Protocol-Aware SQL Guard (blocks destructive DB statements mid-stream).
@@ -118,6 +125,27 @@ export class ZeroTrustTcpProxyManager {
               details: { tunnelId, protocol, ruleId: hit.id },
             });
             clientSocket.end(`ERROR: SOVEREIGN_SSH_BASTION_BLOCKED (${hit.id})\n`);
+            upstream.destroy();
+            return;
+          }
+        }
+
+        // Protocol-Aware MongoDB / NoSQL Guard
+        if (protocol === 'mongodb' || protocol === 'nosql') {
+          const hit = DANGEROUS_MONGO_PATTERNS.find((r) => r.pattern.test(text));
+          if (hit) {
+            recording.transcript += `[BLOCKED:${hit.id}] Destructive NoSQL/MongoDB command blocked\n`;
+            persistSafe();
+            this.audit.log({
+              eventType: 'MONGODB_GUARD_BLOCKED_CMD',
+              severity: 'critical',
+              identityId,
+              sessionId,
+              serviceId,
+              outcome: hit.id,
+              details: { tunnelId, protocol, ruleId: hit.id },
+            });
+            clientSocket.end(`ERROR: SOVEREIGN_MONGODB_GUARD_BLOCKED (${hit.id})\n`);
             upstream.destroy();
             return;
           }

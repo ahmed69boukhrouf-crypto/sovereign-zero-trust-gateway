@@ -195,7 +195,9 @@ export function createZeroTrustGateway(customConfig = {}) {
     proxyReq.end();
   }
 
-  const requestHandler = async (req, res) => {
+  const isolateAdminPlane = Boolean(config.isolateAdminPlane || process.env.ZT_ADMIN_PORT);
+
+  const createRequestHandler = (plane) => async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = url.pathname;
     const clientIp = getClientIp(req);
@@ -225,9 +227,13 @@ export function createZeroTrustGateway(customConfig = {}) {
     }
 
     // ------------------------------------------------------------------
-    // 1. Admin Dashboard UI (Phase 4)
+    // 1. Admin Dashboard UI (Phase 4) — blocked on public plane if isolateAdminPlane is enabled
     // ------------------------------------------------------------------
     if (req.method === 'GET' && (pathname === '/' || pathname === '/dashboard')) {
+      if (isolateAdminPlane && plane === 'public') {
+        sendJson(res, 403, { ok: false, error: 'MANAGEMENT_PLANE_ISOLATED' });
+        return;
+      }
       try {
         const html = fs.readFileSync(DASHBOARD_HTML_PATH, 'utf8');
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -411,6 +417,11 @@ export function createZeroTrustGateway(customConfig = {}) {
     // 3. Control Plane & Admin APIs (Phases 2, 3, 4)
     // ------------------------------------------------------------------
     if (pathname.startsWith('/api/')) {
+      const isOperatorJitReq = req.method === 'POST' && pathname === '/api/jit/request';
+      if (isolateAdminPlane && plane === 'public' && !isOperatorJitReq) {
+        sendJson(res, 403, { ok: false, error: 'MANAGEMENT_PLANE_ISOLATED' });
+        return;
+      }
       // Admin Dashboard Login (HttpOnly; SameSite=Strict Cookie + CSRF Token)
       if (req.method === 'POST' && pathname === '/api/admin/login') {
         let body;
@@ -993,16 +1004,49 @@ export function createZeroTrustGateway(customConfig = {}) {
   };
 
   let server;
+  let adminServer = null;
   let tlsInfo = null;
+  const publicHandler = createRequestHandler('public');
+  const adminHandler = createRequestHandler('admin');
+
   if (config.tls) {
     tlsInfo = loadOrCreateTlsCert(config.tlsCertDir || 'data/certs', config.tlsCommonName || 'localhost');
     server = https.createServer(
       { key: tlsInfo.key, cert: tlsInfo.cert, minVersion: 'TLSv1.2' },
-      requestHandler
+      publicHandler
     );
+    if (isolateAdminPlane) {
+      adminServer = https.createServer(
+        { key: tlsInfo.key, cert: tlsInfo.cert, minVersion: 'TLSv1.2' },
+        adminHandler
+      );
+    }
   } else {
-    server = http.createServer(requestHandler);
+    server = http.createServer(publicHandler);
+    if (isolateAdminPlane) {
+      adminServer = http.createServer(adminHandler);
+    }
   }
 
-  return { server, config, store, ca, policy, waf, k8sGuard, threatIntel, notifier, anomaly, audit, tcpProxy, oidc, saml, ldap, hsm, haBus, tlsInfo };
+  return {
+    server,
+    adminServer,
+    config,
+    store,
+    ca,
+    policy,
+    waf,
+    k8sGuard,
+    threatIntel,
+    notifier,
+    anomaly,
+    audit,
+    tcpProxy,
+    oidc,
+    saml,
+    ldap,
+    hsm,
+    haBus,
+    tlsInfo,
+  };
 }

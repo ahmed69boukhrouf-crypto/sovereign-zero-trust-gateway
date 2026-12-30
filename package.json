@@ -4,12 +4,16 @@
   "description": "Sovereign On-Premise Zero-Trust & Auto Kill-Switch Control Plane",
   "type": "module",
   "main": "src/index.js",
+  "bin": {
+    "ztctl": "./bin/ztctl.js"
+  },
   "scripts": {
     "start": "node src/index.js",
     "start:cluster": "node src/cluster.js",
     "setup": "node scripts/setup-cli.js",
+    "ztctl": "node bin/ztctl.js",
     "demo-legacy": "node src/legacy/demo-service.js",
-    "test": "node --test test/gateway.test.js test/enterprise.test.js test/enterprise-ha.test.js test/v13.test.js",
+    "test": "node --test test/gateway.test.js test/enterprise.test.js test/enterprise-ha.test.js test/v13.test.js test/v14.test.js",
     "demo:lab": "node scripts/demo-lab.js",
     "security:redteam": "node scripts/red-team.js",
     "audit:compliance": "node scripts/compliance-audit.js",
