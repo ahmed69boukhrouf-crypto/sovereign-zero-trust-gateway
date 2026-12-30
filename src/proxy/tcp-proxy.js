@@ -1,0 +1,231 @@
+import crypto from 'node:crypto';
+import net from 'node:net';
+
+// Destructive / exfiltration SQL statements blocked in Protocol-Aware Database mode
+const DANGEROUS_SQL_PATTERNS = [
+  { id: 'SQL-GUARD-DROP', pattern: /\bDROP\s+(TABLE|DATABASE|SCHEMA)\b/i },
+  { id: 'SQL-GUARD-TRUNCATE', pattern: /\bTRUNCATE\s+TABLE\b/i },
+  { id: 'SQL-GUARD-COPY-EXEC', pattern: /\bCOPY\s+.*\s+TO\s+PROGRAM\b/i },
+  { id: 'SQL-GUARD-ROLE', pattern: /\bALTER\s+(ROLE|USER)\b/i },
+];
+
+// Destructive / credential-dump SSH shell commands blocked in SSH Bastion mode
+const DANGEROUS_SSH_PATTERNS = [
+  { id: 'SSH-GUARD-RM-ROOT', pattern: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+\/(\s|$)/i },
+  { id: 'SSH-GUARD-SHADOW', pattern: /\b(cat|less|more|head|tail)\s+\/etc\/shadow\b/i },
+  { id: 'SSH-GUARD-CURL-SH', pattern: /(curl|wget)\s+[^|\n]+\|\s*(sh|bash)\b/i },
+  { id: 'SSH-GUARD-REVSHELL', pattern: /\b(nc|ncat|bash)\s+.*(-e\s+\/bin\/|\/dev\/tcp\/)/i },
+];
+
+/**
+ * Zero-Trust Non-HTTP Protocol Proxy (TCP / SSH / PostgreSQL / RDP) with Full Session Recording
+ * and Protocol-Aware SQL Guard (blocks destructive DB statements mid-stream).
+ */
+export class ZeroTrustTcpProxyManager {
+  constructor({ audit, store = null }) {
+    this.audit = audit;
+    this.store = store;
+    this.activeTunnels = new Map(); // tunnelId -> { server, sockets: Set, meta }
+    this.recordings = [];
+  }
+
+  /**
+   * Open an ephemeral Zero-Trust TCP tunnel to a protected SSH / DB / RDP backend.
+   */
+  async openTunnel({ identityId, sessionId, serviceId, protocol = 'ssh', targetHost, targetPort, maxDurationMs = 15 * 60 * 1000 }) {
+    const tunnelId = `tun_${crypto.randomBytes(6).toString('hex')}`;
+    const sockets = new Set();
+    const recording = {
+      id: `rec_${crypto.randomBytes(6).toString('hex')}`,
+      identityId,
+      serviceId,
+      protocol,
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      bytesIn: 0,
+      bytesOut: 0,
+      transcript: '',
+    };
+
+    const server = net.createServer((clientSocket) => {
+      sockets.add(clientSocket);
+      const upstream = net.createConnection({ host: targetHost, port: targetPort });
+      sockets.add(upstream);
+
+      const persistSafe = () => {
+        if (!this.store) return;
+        try {
+          this.store.saveTcpRecording(recording);
+        } catch {
+          // Ignore if store already closed during shutdown
+        }
+      };
+
+      clientSocket.on('data', (chunk) => {
+        recording.bytesIn += chunk.length;
+        const text = chunk.toString('utf8').replace(/[^\x20-\x7E\r\n\t]/g, '.');
+        // Record printable command/protocol transcript (capped at 16KB per session)
+        if (recording.transcript.length < 16384) {
+          recording.transcript += `[IN] ${text}\n`;
+        }
+
+        // Protocol-Aware SQL Guard for postgres / mysql / sql tunnels
+        if (protocol === 'postgres' || protocol === 'mysql' || protocol === 'sql') {
+          const hit = DANGEROUS_SQL_PATTERNS.find((r) => r.pattern.test(text));
+          if (hit) {
+            recording.transcript += `[BLOCKED:${hit.id}] Destructive query blocked by Sovereign SQL Guard\n`;
+            persistSafe();
+            this.audit.log({
+              eventType: 'DB_PROTOCOL_BLOCKED_QUERY',
+              severity: 'critical',
+              identityId,
+              sessionId,
+              serviceId,
+              outcome: hit.id,
+              details: { tunnelId, protocol, ruleId: hit.id },
+            });
+            clientSocket.end(`ERROR: SOVEREIGN_SQL_GUARD_BLOCKED (${hit.id})\n`);
+            upstream.destroy();
+            return;
+          }
+        }
+
+        // Protocol-Aware SSH Bastion Command Guard
+        if (protocol === 'ssh-bastion') {
+          const hit = DANGEROUS_SSH_PATTERNS.find((r) => r.pattern.test(text));
+          if (hit) {
+            recording.transcript += `[BLOCKED:${hit.id}] Dangerous SSH command blocked by Sovereign Bastion\n`;
+            persistSafe();
+            this.audit.log({
+              eventType: 'SSH_BASTION_BLOCKED_CMD',
+              severity: 'critical',
+              identityId,
+              sessionId,
+              serviceId,
+              outcome: hit.id,
+              details: { tunnelId, protocol, ruleId: hit.id },
+            });
+            clientSocket.end(`ERROR: SOVEREIGN_SSH_BASTION_BLOCKED (${hit.id})\n`);
+            upstream.destroy();
+            return;
+          }
+        }
+
+        persistSafe();
+        upstream.write(chunk);
+      });
+
+      upstream.on('data', (chunk) => {
+        recording.bytesOut += chunk.length;
+        if (recording.transcript.length < 16384) {
+          const text = chunk.toString('utf8').replace(/[^\x20-\x7E\r\n\t]/g, '.');
+          recording.transcript += `[OUT] ${text}\n`;
+        }
+        persistSafe();
+        clientSocket.write(chunk);
+      });
+
+      const cleanup = () => {
+        sockets.delete(clientSocket);
+        sockets.delete(upstream);
+        clientSocket.destroy();
+        upstream.destroy();
+        recording.endedAt = new Date().toISOString();
+        persistSafe();
+      };
+
+      clientSocket.on('close', cleanup);
+      clientSocket.on('error', cleanup);
+      upstream.on('close', cleanup);
+      upstream.on('error', cleanup);
+    });
+
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+
+    const localPort = server.address().port;
+    const timer = setTimeout(() => this.closeTunnel(tunnelId, 'ttl_expired'), maxDurationMs);
+    timer.unref();
+
+    const meta = {
+      tunnelId,
+      recordingId: recording.id,
+      identityId,
+      sessionId,
+      serviceId,
+      protocol,
+      localHost: '127.0.0.1',
+      localPort,
+      target: `${targetHost}:${targetPort}`,
+      startedAt: recording.startedAt,
+      status: 'active',
+    };
+
+    this.activeTunnels.set(tunnelId, { server, sockets, timer, meta, recording });
+    this.recordings.push(recording);
+    if (this.store) this.store.saveTcpRecording(recording);
+
+    this.audit.log({
+      eventType: 'TCP_TUNNEL_OPENED',
+      severity: 'info',
+      identityId,
+      sessionId,
+      serviceId,
+      outcome: 'OPENED',
+      details: { tunnelId, protocol, localPort, target: meta.target },
+    });
+
+    return meta;
+  }
+
+  closeTunnel(tunnelId, reason = 'manual_close') {
+    const entry = this.activeTunnels.get(tunnelId);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    for (const sock of entry.sockets) sock.destroy();
+    entry.server.close();
+    entry.meta.status = 'closed';
+    entry.recording.endedAt = new Date().toISOString();
+    if (this.store) this.store.saveTcpRecording(entry.recording);
+    this.activeTunnels.delete(tunnelId);
+
+    this.audit.log({
+      eventType: 'TCP_TUNNEL_CLOSED',
+      severity: reason.includes('kill') ? 'critical' : 'info',
+      identityId: entry.meta.identityId,
+      sessionId: entry.meta.sessionId,
+      serviceId: entry.meta.serviceId,
+      outcome: 'CLOSED',
+      details: { tunnelId, reason, bytesIn: entry.recording.bytesIn, bytesOut: entry.recording.bytesOut },
+    });
+    return true;
+  }
+
+  killTunnelsForIdentity(identityId, reason = 'kill_switch') {
+    let closed = 0;
+    for (const [tid, entry] of this.activeTunnels.entries()) {
+      if (entry.meta.identityId === identityId) {
+        this.closeTunnel(tid, reason);
+        closed++;
+      }
+    }
+    return closed;
+  }
+
+  listTunnels() {
+    return Array.from(this.activeTunnels.values()).map((e) => e.meta);
+  }
+
+  listRecordings(limit = 50) {
+    if (this.store) return this.store.listTcpRecordings(limit);
+    return this.recordings.slice(-limit).reverse();
+  }
+
+  closeAll() {
+    for (const tid of Array.from(this.activeTunnels.keys())) {
+      this.closeTunnel(tid, 'server_shutdown');
+    }
+  }
+}

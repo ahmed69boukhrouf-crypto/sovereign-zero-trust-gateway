@@ -1,0 +1,220 @@
+import crypto from 'node:crypto';
+
+/**
+ * Phase 2: Default-Deny Policy Engine (OPA-inspired), Just-In-Time (JIT) Access,
+ * Vendor Isolation, and Egress Allowlist Controller.
+ */
+export class PolicyEngine {
+  constructor(config, store = null) {
+    this.config = config;
+    this.store = store;
+    // JIT access requests & grants: requestId -> record
+    this.jitRequests = new Map();
+    // Frozen service routes (Kill-Switch can isolate an entire compromised service/vendor route)
+    this.frozenServices = new Map(); // serviceId -> { reason, frozenAt }
+
+    if (this.store) {
+      for (const req of this.store.loadJitRequests()) {
+        this.jitRequests.set(req.id, req);
+      }
+      for (const fsRow of this.store.loadFrozenServices()) {
+        this.frozenServices.set(fsRow.service_id, { reason: fsRow.reason, frozenAt: fsRow.frozen_at });
+      }
+    }
+  }
+
+  /**
+   * Resolve which protected service matches the incoming request path.
+   */
+  matchService(pathname) {
+    for (const service of Object.values(this.config.services)) {
+      if (pathname === service.prefix || pathname.startsWith(`${service.prefix}/`)) {
+        return service;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Request Just-In-Time (JIT) access to a restricted service.
+   */
+  requestJitAccess({ identityId, role, serviceId, durationMinutes = 15, justification = '' }) {
+    const service = this.config.services[serviceId];
+    if (!service) return { ok: false, error: 'UNKNOWN_SERVICE' };
+    if (!service.allowedRoles.includes(role)) {
+      return { ok: false, error: 'ROLE_NOT_ELIGIBLE_FOR_SERVICE' };
+    }
+
+    const cappedMinutes = Math.min(Math.max(Number(durationMinutes) || 15, 1), 120);
+    const id = `jit_${crypto.randomBytes(8).toString('hex')}`;
+    const record = {
+      id,
+      identityId,
+      role,
+      serviceId,
+      durationMinutes: cappedMinutes,
+      justification,
+      status: 'pending',
+      requestedAt: new Date().toISOString(),
+      approvedAt: null,
+      expiresAt: null,
+      expiresAtMs: null,
+      approvedBy: null,
+    };
+    this.jitRequests.set(id, record);
+    if (this.store) this.store.saveJitRequest(record);
+    return { ok: true, request: record };
+  }
+
+  /**
+   * Approve or deny a pending JIT request.
+   */
+  decideJitRequest(requestId, { approve, decidedBy = 'admin', durationMsOverride = null }) {
+    const req = this.jitRequests.get(requestId);
+    if (!req) return { ok: false, error: 'JIT_REQUEST_NOT_FOUND' };
+    if (req.status !== 'pending') return { ok: false, error: 'JIT_ALREADY_DECIDED' };
+
+    if (!approve) {
+      req.status = 'denied';
+      req.approvedBy = decidedBy;
+      req.decidedAt = new Date().toISOString();
+      if (this.store) this.store.saveJitRequest(req);
+      return { ok: true, request: req };
+    }
+
+    const now = Date.now();
+    const durationMs = durationMsOverride ?? req.durationMinutes * 60 * 1000;
+    req.status = 'approved';
+    req.approvedBy = decidedBy;
+    req.approvedAt = new Date(now).toISOString();
+    req.expiresAtMs = now + durationMs;
+    req.expiresAt = new Date(req.expiresAtMs).toISOString();
+    if (this.store) this.store.saveJitRequest(req);
+    return { ok: true, request: req };
+  }
+
+  /**
+   * Check whether an identity currently holds an active, unexpired JIT grant for a service.
+   */
+  hasActiveJitGrant(identityId, serviceId) {
+    const now = Date.now();
+    for (const req of this.jitRequests.values()) {
+      if (req.identityId === identityId && req.serviceId === serviceId && req.status === 'approved') {
+        if (now <= req.expiresAtMs) {
+          return { active: true, grant: req };
+        }
+        req.status = 'expired';
+      }
+    }
+    return { active: false, grant: null };
+  }
+
+  /**
+   * Revoke all active JIT grants for an identity (called by Kill-Switch).
+   */
+  revokeJitForIdentity(identityId, reason = 'kill_switch') {
+    let count = 0;
+    for (const req of this.jitRequests.values()) {
+      if (req.identityId === identityId && (req.status === 'approved' || req.status === 'pending')) {
+        req.status = 'revoked';
+        req.revokedReason = reason;
+        if (this.store) this.store.saveJitRequest(req);
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Freeze / isolate a specific service or vendor route immediately.
+   */
+  freezeService(serviceId, reason = 'manual_isolation') {
+    if (!this.config.services[serviceId]) return false;
+    const info = { reason, frozenAt: new Date().toISOString() };
+    this.frozenServices.set(serviceId, info);
+    if (this.store) this.store.saveFrozenService(serviceId, info);
+    return true;
+  }
+
+  unfreezeService(serviceId) {
+    if (this.store) this.store.deleteFrozenService(serviceId);
+    return this.frozenServices.delete(serviceId);
+  }
+
+  /**
+   * Core Default-Deny Policy Evaluation (Micro-segmentation + Vendor Isolation + JIT).
+   */
+  evaluateAccess({ identity, service, method, pathname }) {
+    // 1. Default Deny if no service matched
+    if (!service) {
+      return { allow: false, reason: 'DEFAULT_DENY_UNKNOWN_SERVICE' };
+    }
+
+    // 2. Service-level isolation (Kill-Switch)
+    if (this.frozenServices.has(service.id)) {
+      return {
+        allow: false,
+        reason: `SERVICE_ISOLATED:${this.frozenServices.get(service.id).reason}`,
+      };
+    }
+
+    // 3. Role allowlist check
+    if (!service.allowedRoles.includes(identity.role)) {
+      return { allow: false, reason: 'ROLE_DENIED_BY_SEGMENTATION' };
+    }
+
+    // 4. Vendor Isolation: vendor identities may ONLY access their assigned vendorScope service
+    if (identity.role === 'vendor') {
+      if (!identity.vendorScope || identity.vendorScope !== service.id) {
+        return { allow: false, reason: 'VENDOR_ISOLATION_VIOLATION' };
+      }
+      // Vendors cannot execute destructive DELETE operations
+      if (method === 'DELETE') {
+        return { allow: false, reason: 'VENDOR_METHOD_NOT_ALLOWED' };
+      }
+    }
+
+    // 5. Just-In-Time (JIT) enforcement for critical / vendor-isolated services
+    if (service.requireJit) {
+      const jit = this.hasActiveJitGrant(identity.sub, service.id);
+      if (!jit.active) {
+        return { allow: false, reason: 'JIT_GRANT_REQUIRED' };
+      }
+    }
+
+    return { allow: true, reason: 'POLICY_ALLOWED', serviceId: service.id, pathname };
+  }
+
+  /**
+   * Egress Filtering: verify if an internal service is allowed to contact a target external host.
+   */
+  evaluateEgress(targetHost) {
+    const normalized = String(targetHost || '').trim().toLowerCase();
+    const allowed = this.config.egressAllowlist.some((entry) => {
+      const e = entry.toLowerCase();
+      return normalized === e || normalized.endsWith(`.${e}`);
+    });
+    return {
+      allow: allowed,
+      targetHost: normalized,
+      reason: allowed ? 'EGRESS_ALLOWLISTED' : 'EGRESS_BLOCKED_DEFAULT_DENY',
+    };
+  }
+
+  listJitRequests() {
+    const now = Date.now();
+    return Array.from(this.jitRequests.values()).map((r) => {
+      if (r.status === 'approved' && r.expiresAtMs && now > r.expiresAtMs) {
+        r.status = 'expired';
+      }
+      return { ...r };
+    });
+  }
+
+  listFrozenServices() {
+    return Array.from(this.frozenServices.entries()).map(([serviceId, info]) => ({
+      serviceId,
+      ...info,
+    }));
+  }
+}

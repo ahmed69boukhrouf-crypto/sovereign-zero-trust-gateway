@@ -1,0 +1,847 @@
+import http from 'node:http';
+import https from 'node:https';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DEFAULT_CONFIG } from '../config.js';
+import { SovereignIdentityAuthority } from '../crypto/ca.js';
+import { loadOrCreateTlsCert } from '../crypto/tls.js';
+import { PolicyEngine } from '../policy/engine.js';
+import { VirtualPatchingWaf } from '../security/waf.js';
+import { AnomalyAndKillSwitchEngine } from '../security/anomaly.js';
+import { TamperEvidentAuditLogger } from '../audit/logger.js';
+import { SovereignStore } from '../storage/db.js';
+import { ZeroTrustTcpProxyManager } from '../proxy/tcp-proxy.js';
+import { OidcFederationAdapter } from '../auth/oidc.js';
+import { Saml2FederationAdapter, LdapActiveDirectoryAdapter } from '../auth/saml-ldap.js';
+import { SovereignHsmVault } from '../crypto/hsm.js';
+import { MultiNodeKillSwitchBus } from '../storage/ha-adapter.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DASHBOARD_HTML_PATH = path.join(__dirname, '..', 'dashboard', 'index.html');
+
+function readBody(req, maxBytes = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (contentLength > maxBytes) {
+      req.resume();
+      reject(new Error('PAYLOAD_TOO_LARGE'));
+      return;
+    }
+    const chunks = [];
+    let total = 0;
+    let tooLarge = false;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        return;
+      }
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, statusCode, data) {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+  });
+  res.end(JSON.stringify(data));
+}
+
+function getClientIp(req) {
+  return (req.headers['x-real-ip'] || req.socket.remoteAddress || '127.0.0.1').replace(/^::ffff:/, '');
+}
+
+function getDeviceFingerprint(req) {
+  return String(req.headers['x-device-fingerprint'] || req.headers['user-agent'] || 'unknown-device');
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const out = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return out;
+}
+
+/**
+ * Sovereign Zero-Trust Gateway & Control Plane (Phases 1–4 integrated).
+ */
+export function createZeroTrustGateway(customConfig = {}) {
+  const config = {
+    ...DEFAULT_CONFIG,
+    ...customConfig,
+    services: { ...(customConfig.services || DEFAULT_CONFIG.services) },
+  };
+  const store = config.dbPath === null ? null : new SovereignStore(config.dbPath || ':memory:');
+  if (store) {
+    for (const svc of store.loadServices()) {
+      config.services[svc.id] = svc;
+    }
+  }
+  const audit = new TamperEvidentAuditLogger(config.auditLogPath, store);
+  const ca = new SovereignIdentityAuthority(config, store);
+  const policy = new PolicyEngine(config, store);
+  const waf = new VirtualPatchingWaf(config);
+  const anomaly = new AnomalyAndKillSwitchEngine({ config, ca, policy, audit, store });
+  const tcpProxy = new ZeroTrustTcpProxyManager({ audit, store });
+  const oidc = new OidcFederationAdapter({ config, ca, audit });
+  const saml = new Saml2FederationAdapter({ config, ca, audit });
+  const ldap = new LdapActiveDirectoryAdapter({ config, ca, audit });
+  const hsm = new SovereignHsmVault({
+    vaultPath: config.hsmVaultPath || null,
+    passphrase: config.adminApiKey,
+  });
+  const haBus = new MultiNodeKillSwitchBus({
+    redisHost: config.redisHost || null,
+    redisPort: config.redisPort || 6379,
+  });
+  const adminSessions = new Map(); // cookieId -> { csrfToken, expiresAt }
+
+  function isAdminAuthorized(req) {
+    const apiKey = req.headers['x-admin-key'];
+    if (apiKey && apiKey === config.adminApiKey) return true;
+
+    const cookies = parseCookies(req);
+    const sid = cookies.zt_admin_sid;
+    if (!sid) return false;
+    const sess = adminSessions.get(sid);
+    if (!sess || Date.now() > sess.expiresAt) {
+      adminSessions.delete(sid);
+      return false;
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const csrf = req.headers['x-csrf-token'];
+      if (!csrf || csrf !== sess.csrfToken) return false;
+    }
+    return true;
+  }
+
+  function proxyToUpstream(req, res, { service, identity, rawBody }) {
+    const upstreamUrl = new URL(service.target);
+    const strippedPath = req.url.slice(service.prefix.length) || '/';
+    const assertion = ca.signInternalAssertion(identity, service.id);
+
+    const proxyReq = http.request(
+      {
+        hostname: upstreamUrl.hostname,
+        port: upstreamUrl.port || 80,
+        path: strippedPath,
+        method: req.method,
+        headers: {
+          ...req.headers,
+          host: upstreamUrl.host,
+          'x-zt-identity': identity.sub,
+          'x-zt-role': identity.role,
+          'x-zt-session': identity.sid,
+          'x-zt-cert-serial': identity.certSerial,
+          'x-zt-assertion': assertion,
+        },
+      },
+      (proxyRes) => {
+        res.writeHead(proxyRes.statusCode || 502, {
+          ...proxyRes.headers,
+          'x-protected-by': 'Sovereign-Zero-Trust-Gateway',
+        });
+        proxyRes.pipe(res);
+      }
+    );
+
+    proxyReq.on('error', (err) => {
+      audit.log({
+        eventType: 'UPSTREAM_ERROR',
+        severity: 'medium',
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        serviceId: service.id,
+        outcome: 'ERROR',
+        details: { error: err.message },
+      });
+      sendJson(res, 502, { ok: false, error: 'UPSTREAM_UNREACHABLE' });
+    });
+
+    if (rawBody) proxyReq.write(rawBody);
+    proxyReq.end();
+  }
+
+  const requestHandler = async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const pathname = url.pathname;
+    const clientIp = getClientIp(req);
+    const deviceFingerprint = getDeviceFingerprint(req);
+
+    let rawBody = '';
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      try {
+        rawBody = await readBody(req);
+      } catch {
+        sendJson(res, 413, { ok: false, error: 'PAYLOAD_TOO_LARGE' });
+        return;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // 1. Admin Dashboard UI (Phase 4)
+    // ------------------------------------------------------------------
+    if (req.method === 'GET' && (pathname === '/' || pathname === '/dashboard')) {
+      try {
+        const html = fs.readFileSync(DASHBOARD_HTML_PATH, 'utf8');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+      } catch {
+        sendJson(res, 500, { ok: false, error: 'DASHBOARD_NOT_FOUND' });
+      }
+      return;
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Phishing-Resistant Cryptographic Authentication (Phase 1)
+    // ------------------------------------------------------------------
+    if (req.method === 'POST' && pathname === '/auth/challenge') {
+      let body;
+      try {
+        body = JSON.parse(rawBody || '{}');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+        return;
+      }
+      const result = ca.createChallenge(body.identityId);
+      audit.log({
+        eventType: 'AUTH_CHALLENGE',
+        severity: result.ok ? 'info' : 'medium',
+        identityId: body.identityId || null,
+        outcome: result.ok ? 'ISSUED' : result.error,
+        details: { clientIp },
+      });
+      sendJson(res, result.ok ? 200 : 403, result);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/verify') {
+      let body;
+      try {
+        body = JSON.parse(rawBody || '{}');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+        return;
+      }
+      const result = ca.verifyChallengeAndIssueSession({
+        identityId: body.identityId,
+        nonce: body.nonce,
+        signatureBase64: body.signatureBase64,
+        clientIp,
+        deviceFingerprint,
+      });
+      audit.log({
+        eventType: 'AUTH_VERIFY',
+        severity: result.ok ? 'info' : 'high',
+        identityId: body.identityId || null,
+        sessionId: result.session?.sessionId || null,
+        outcome: result.ok ? 'AUTHENTICATED' : result.error,
+        details: { clientIp, deviceFingerprint },
+      });
+      if (!result.ok && body.identityId) {
+        anomaly.recordSignal({
+          identityId: body.identityId,
+          signalType: 'AUTH_SIGNATURE_FAILURE',
+          points: 25,
+          severity: 'high',
+          details: { error: result.error, clientIp },
+        });
+      }
+      sendJson(res, result.ok ? 200 : 401, result);
+      return;
+    }
+
+    // 2b. Enterprise OIDC / SSO Token Exchange (Active Directory / Keycloak / Entra ID)
+    if (req.method === 'POST' && pathname === '/auth/oidc/exchange') {
+      let body;
+      try {
+        body = JSON.parse(rawBody || '{}');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+        return;
+      }
+      const result = oidc.exchangeIdToken({
+        idToken: body.idToken,
+        clientIp,
+        deviceFingerprint,
+      });
+      sendJson(res, result.ok ? 200 : 401, result);
+      return;
+    }
+
+    // 2b-bis. Enterprise SAML 2.0 ACS Endpoint
+    if (req.method === 'POST' && pathname === '/auth/saml/acs') {
+      let body;
+      try {
+        body = JSON.parse(rawBody || '{}');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+        return;
+      }
+      const result = saml.consumeSamlResponse({
+        samlResponseBase64: body.samlResponseBase64,
+        clientIp,
+        deviceFingerprint,
+      });
+      sendJson(res, result.ok ? 200 : 401, result);
+      return;
+    }
+
+    // 2b-ter. Enterprise Direct LDAP / Active Directory Bind Endpoint
+    if (req.method === 'POST' && pathname === '/auth/ldap/bind') {
+      let body;
+      try {
+        body = JSON.parse(rawBody || '{}');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+        return;
+      }
+      const result = await ldap.authenticate({
+        dn: body.dn,
+        password: body.password,
+        ldapHost: body.ldapHost || null,
+        ldapPort: body.ldapPort || 389,
+        clientIp,
+        deviceFingerprint,
+      });
+      sendJson(res, result.ok ? 200 : 401, result);
+      return;
+    }
+
+    // 2c. Browser WebAuthn / Passkey Challenge Options
+    if (req.method === 'POST' && pathname === '/auth/webauthn/options') {
+      let body;
+      try {
+        body = JSON.parse(rawBody || '{}');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+        return;
+      }
+      const ch = ca.createChallenge(body.identityId || 'admin-01');
+      if (!ch.ok) {
+        sendJson(res, 403, ch);
+        return;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        challenge: ch.nonce,
+        rp: { name: 'Sovereign Zero-Trust Gateway', id: url.hostname },
+        timeout: 60000,
+        userVerification: 'preferred',
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/webauthn/verify') {
+      let body;
+      try {
+        body = JSON.parse(rawBody || '{}');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+        return;
+      }
+      const result = ca.verifyWebAuthnAssertion({
+        identityId: body.identityId,
+        clientDataJSONBase64: body.clientDataJSONBase64,
+        authenticatorDataBase64: body.authenticatorDataBase64,
+        signatureBase64: body.signatureBase64,
+        expectedOrigin: body.expectedOrigin,
+        clientIp,
+        deviceFingerprint,
+      });
+      audit.log({
+        eventType: 'WEBAUTHN_VERIFY',
+        severity: result.ok ? 'info' : 'high',
+        identityId: body.identityId || null,
+        sessionId: result.session?.sessionId || null,
+        outcome: result.ok ? 'AUTHENTICATED' : result.error,
+        details: { clientIp },
+      });
+      sendJson(res, result.ok ? 200 : 401, result);
+      return;
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Control Plane & Admin APIs (Phases 2, 3, 4)
+    // ------------------------------------------------------------------
+    if (pathname.startsWith('/api/')) {
+      // Admin Dashboard Login (HttpOnly; SameSite=Strict Cookie + CSRF Token)
+      if (req.method === 'POST' && pathname === '/api/admin/login') {
+        let body;
+        try {
+          body = JSON.parse(rawBody || '{}');
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        if (!body.adminKey || body.adminKey !== config.adminApiKey) {
+          sendJson(res, 401, { ok: false, error: 'INVALID_ADMIN_KEY' });
+          return;
+        }
+        const sid = crypto.randomBytes(24).toString('hex');
+        const csrfToken = crypto.randomBytes(16).toString('hex');
+        adminSessions.set(sid, { csrfToken, expiresAt: Date.now() + 60 * 60 * 1000 });
+        const secureFlag = config.tls ? '; Secure' : '';
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': `zt_admin_sid=${sid}; HttpOnly; SameSite=Strict; Path=/${secureFlag}`,
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+        });
+        res.end(JSON.stringify({ ok: true, csrfToken }));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/admin/logout') {
+        const cookies = parseCookies(req);
+        if (cookies.zt_admin_sid) adminSessions.delete(cookies.zt_admin_sid);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': 'zt_admin_sid=; HttpOnly; SameSite=Strict; Max-Age=0; Path=/',
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      // Allow authenticated users to submit JIT requests; admin endpoints require X-Admin-Key or Admin Cookie
+      if (req.method === 'POST' && pathname === '/api/jit/request') {
+        const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+        const verified = ca.verifySessionToken(token, { clientIp, deviceFingerprint });
+        if (!verified.ok) {
+          sendJson(res, 401, { ok: false, error: verified.error });
+          return;
+        }
+        let body;
+        try {
+          body = JSON.parse(rawBody || '{}');
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const resJit = policy.requestJitAccess({
+          identityId: verified.payload.sub,
+          role: verified.payload.role,
+          serviceId: body.serviceId,
+          durationMinutes: body.durationMinutes,
+          justification: body.justification,
+        });
+        audit.log({
+          eventType: 'JIT_REQUEST',
+          severity: 'info',
+          identityId: verified.payload.sub,
+          sessionId: verified.payload.sid,
+          serviceId: body.serviceId,
+          outcome: resJit.ok ? 'PENDING' : resJit.error,
+          details: { durationMinutes: body.durationMinutes, justification: body.justification },
+        });
+        sendJson(res, resJit.ok ? 201 : 403, resJit);
+        return;
+      }
+
+      if (!isAdminAuthorized(req)) {
+        sendJson(res, 401, { ok: false, error: 'ADMIN_KEY_REQUIRED' });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/overview') {
+        sendJson(res, 200, {
+          ok: true,
+          caFingerprint: ca.caFingerprint,
+          services: Object.values(config.services).map((s) => ({
+            ...s,
+            isolated: policy.frozenServices.has(s.id),
+          })),
+          sessions: ca.listSessions(),
+          frozenIdentities: ca.listFrozenIdentities(),
+          frozenServices: policy.listFrozenServices(),
+          jitRequests: policy.listJitRequests(),
+          alerts: anomaly.listAlerts(50),
+          riskScores: anomaly.listRiskScores(),
+          tcpTunnels: tcpProxy.listTunnels(),
+          tcpRecordings: tcpProxy.listRecordings(20),
+          auditIntegrity: audit.verifyChain(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tcp/tunnel') {
+        const body = JSON.parse(rawBody || '{}');
+        if (!body.targetHost || !body.targetPort) {
+          sendJson(res, 400, { ok: false, error: 'TARGET_HOST_AND_PORT_REQUIRED' });
+          return;
+        }
+        const tunnel = await tcpProxy.openTunnel({
+          identityId: body.identityId || 'admin-01',
+          sessionId: body.sessionId || 'admin-session',
+          serviceId: body.serviceId || 'ssh-bastion',
+          protocol: body.protocol || 'ssh',
+          targetHost: body.targetHost,
+          targetPort: Number(body.targetPort),
+          maxDurationMs: body.maxDurationMs || 15 * 60 * 1000,
+        });
+        sendJson(res, 201, { ok: true, tunnel });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/tcp/close') {
+        const body = JSON.parse(rawBody || '{}');
+        const closed = tcpProxy.closeTunnel(body.tunnelId, body.reason || 'manual_close');
+        sendJson(res, closed ? 200 : 404, { ok: closed });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/tcp/recordings') {
+        sendJson(res, 200, { ok: true, recordings: tcpProxy.listRecordings(50) });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/hsm/status') {
+        sendJson(res, 200, { ok: true, hsm: hsm.status() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/hsm/rotate') {
+        const status = hsm.rotateKey();
+        audit.log({
+          eventType: 'HSM_KEY_ROTATED',
+          severity: 'medium',
+          outcome: 'ROTATED',
+          details: status,
+        });
+        sendJson(res, 200, { ok: true, hsm: status });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/services') {
+        const body = JSON.parse(rawBody || '{}');
+        if (!body.id || !body.prefix || !body.target) {
+          sendJson(res, 400, { ok: false, error: 'ID_PREFIX_TARGET_REQUIRED' });
+          return;
+        }
+        const svc = {
+          id: body.id,
+          name: body.name || body.id,
+          prefix: body.prefix.startsWith('/') ? body.prefix : `/${body.prefix}`,
+          target: body.target,
+          tier: body.tier || 'standard',
+          requireJit: Boolean(body.requireJit),
+          allowedRoles: Array.isArray(body.allowedRoles) ? body.allowedRoles : ['admin', 'operator'],
+        };
+        config.services[svc.id] = svc;
+        if (store) store.saveService(svc);
+        audit.log({
+          eventType: 'SERVICE_REGISTERED',
+          severity: 'info',
+          serviceId: svc.id,
+          outcome: 'SAVED',
+          details: svc,
+        });
+        sendJson(res, 201, { ok: true, service: svc });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/services') {
+        const body = JSON.parse(rawBody || '{}');
+        if (!body.id || !config.services[body.id]) {
+          sendJson(res, 404, { ok: false, error: 'SERVICE_NOT_FOUND' });
+          return;
+        }
+        delete config.services[body.id];
+        if (store) store.deleteService(body.id);
+        audit.log({
+          eventType: 'SERVICE_REMOVED',
+          severity: 'medium',
+          serviceId: body.id,
+          outcome: 'REMOVED',
+        });
+        sendJson(res, 200, { ok: true, removedId: body.id });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/jit/decide') {
+        const body = JSON.parse(rawBody || '{}');
+        const result = policy.decideJitRequest(body.requestId, {
+          approve: Boolean(body.approve),
+          decidedBy: body.decidedBy || 'admin',
+          durationMsOverride: body.durationMsOverride,
+        });
+        audit.log({
+          eventType: 'JIT_DECISION',
+          severity: 'info',
+          identityId: result.request?.identityId || null,
+          serviceId: result.request?.serviceId || null,
+          outcome: result.ok ? result.request.status.toUpperCase() : result.error,
+          details: { requestId: body.requestId, approve: Boolean(body.approve) },
+        });
+        sendJson(res, result.ok ? 200 : 404, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/egress/check') {
+        const body = JSON.parse(rawBody || '{}');
+        const decision = policy.evaluateEgress(body.targetHost);
+        audit.log({
+          eventType: 'EGRESS_CHECK',
+          severity: decision.allow ? 'info' : 'high',
+          outcome: decision.allow ? 'ALLOWED' : 'BLOCKED',
+          details: decision,
+        });
+        sendJson(res, decision.allow ? 200 : 403, decision);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/kill-switch/session') {
+        const body = JSON.parse(rawBody || '{}');
+        const revoked = ca.revokeSession(body.sessionId, body.reason || 'manual_kill_switch');
+        audit.log({
+          eventType: 'MANUAL_KILL_SWITCH_SESSION',
+          severity: 'critical',
+          sessionId: body.sessionId,
+          outcome: revoked ? 'REVOKED' : 'NOT_FOUND',
+          details: { reason: body.reason || 'manual_kill_switch' },
+        });
+        sendJson(res, revoked ? 200 : 404, { ok: revoked, sessionId: body.sessionId });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/kill-switch/identity') {
+        const body = JSON.parse(rawBody || '{}');
+        if (body.action === 'unfreeze') {
+          ca.unfreezeIdentity(body.identityId);
+          anomaly.resetRiskScore(body.identityId);
+          audit.log({
+            eventType: 'IDENTITY_UNFROZEN',
+            severity: 'info',
+            identityId: body.identityId,
+            outcome: 'UNFROZEN',
+          });
+          sendJson(res, 200, { ok: true, status: 'unfrozen' });
+          return;
+        }
+        ca.freezeIdentity(body.identityId, body.reason || 'manual_kill_switch');
+        policy.revokeJitForIdentity(body.identityId, body.reason || 'manual_kill_switch');
+        tcpProxy.killTunnelsForIdentity(body.identityId, body.reason || 'manual_kill_switch');
+        await haBus.broadcastKillSwitch({ type: 'FREEZE_IDENTITY', identityId: body.identityId });
+        audit.log({
+          eventType: 'MANUAL_KILL_SWITCH_IDENTITY',
+          severity: 'critical',
+          identityId: body.identityId,
+          outcome: 'FROZEN',
+          details: { reason: body.reason || 'manual_kill_switch' },
+        });
+        sendJson(res, 200, { ok: true, status: 'frozen' });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/kill-switch/service') {
+        const body = JSON.parse(rawBody || '{}');
+        if (body.action === 'unfreeze') {
+          const ok = policy.unfreezeService(body.serviceId);
+          sendJson(res, 200, { ok, status: 'active' });
+          return;
+        }
+        const ok = policy.freezeService(body.serviceId, body.reason || 'manual_service_isolation');
+        audit.log({
+          eventType: 'SERVICE_ISOLATED',
+          severity: 'critical',
+          serviceId: body.serviceId,
+          outcome: ok ? 'ISOLATED' : 'NOT_FOUND',
+          details: { reason: body.reason || 'manual_service_isolation' },
+        });
+        sendJson(res, ok ? 200 : 404, { ok, status: 'isolated' });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/audit') {
+        sendJson(res, 200, { ok: true, integrity: audit.verifyChain(), entries: audit.list(100) });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/siem/export') {
+        const format = url.searchParams.get('format') || 'json';
+        const payload = audit.exportForSiem(format);
+        res.writeHead(200, {
+          'Content-Type': format === 'syslog' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8',
+        });
+        res.end(payload);
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: 'UNKNOWN_API_ROUTE' });
+      return;
+    }
+
+    // ------------------------------------------------------------------
+    // 4. Protected Zero-Trust Reverse Proxy Pipeline (/svc/*)
+    // ------------------------------------------------------------------
+    const service = policy.matchService(pathname);
+    if (!service) {
+      sendJson(res, 404, { ok: false, error: 'DEFAULT_DENY_ROUTE_NOT_FOUND' });
+      return;
+    }
+
+    // 4a. Verify Session Token + Device/IP Binding (Phase 1)
+    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const auth = ca.verifySessionToken(token, { clientIp, deviceFingerprint });
+    if (!auth.ok) {
+      audit.log({
+        eventType: 'ACCESS_DENIED_AUTH',
+        severity: auth.error === 'SESSION_BINDING_MISMATCH' ? 'critical' : 'medium',
+        identityId: auth.identityId || null,
+        sessionId: auth.sessionId || null,
+        serviceId: service.id,
+        outcome: auth.error,
+        details: { clientIp, deviceFingerprint, pathname },
+      });
+      if (auth.error === 'SESSION_BINDING_MISMATCH' && auth.identityId) {
+        // Stolen session replay from another device/IP triggers immediate high-risk containment!
+        anomaly.recordSignal({
+          identityId: auth.identityId,
+          sessionId: auth.sessionId,
+          signalType: 'SESSION_HIJACK_BINDING_MISMATCH',
+          points: 80,
+          severity: 'critical',
+          details: { clientIp, deviceFingerprint, pathname },
+        });
+      }
+      sendJson(res, 401, { ok: false, error: auth.error });
+      return;
+    }
+
+    const identity = auth.payload;
+
+    // 4b. Rate Limiting (Phase 3)
+    const rl = waf.checkRateLimit(identity.sid);
+    if (!rl.allowed) {
+      const sig = anomaly.recordSignal({
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        signalType: 'RATE_LIMIT_EXCEEDED',
+        points: rl.riskPoints,
+        severity: 'high',
+        details: { count: rl.count, limit: rl.limit, serviceId: service.id },
+      });
+      sendJson(res, 429, {
+        ok: false,
+        error: 'RATE_LIMIT_EXCEEDED',
+        killSwitchTriggered: sig.killSwitchTriggered,
+      });
+      return;
+    }
+
+    // 4c. Virtual Patching WAF Inspection (Phase 3)
+    const wafResult = waf.inspectRequest({ url: req.url, headers: req.headers, body: rawBody });
+    if (wafResult.blocked) {
+      const sig = anomaly.recordSignal({
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        signalType: `WAF_${wafResult.category}`,
+        points: wafResult.riskPoints,
+        severity: wafResult.severity,
+        details: { ruleId: wafResult.ruleId, matchedIn: wafResult.matchedIn, serviceId: service.id },
+      });
+      sendJson(res, 403, {
+        ok: false,
+        error: 'VIRTUAL_PATCH_BLOCKED',
+        ruleId: wafResult.ruleId,
+        category: wafResult.category,
+        riskScore: sig.riskScore,
+        killSwitchTriggered: sig.killSwitchTriggered,
+      });
+      return;
+    }
+
+    // 4d. Default-Deny Micro-segmentation, Vendor Isolation & JIT Policy Check (Phase 2)
+    const decision = policy.evaluateAccess({
+      identity,
+      service,
+      method: req.method,
+      pathname,
+    });
+    if (!decision.allow) {
+      audit.log({
+        eventType: 'POLICY_DENIED',
+        severity: 'medium',
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        serviceId: service.id,
+        outcome: decision.reason,
+        details: { method: req.method, pathname },
+      });
+      if (
+        decision.reason === 'ROLE_DENIED_BY_SEGMENTATION' ||
+        decision.reason === 'VENDOR_ISOLATION_VIOLATION'
+      ) {
+        anomaly.recordSignal({
+          identityId: identity.sub,
+          sessionId: identity.sid,
+          signalType: 'LATERAL_MOVEMENT_ATTEMPT',
+          points: 35,
+          severity: 'high',
+          details: { serviceId: service.id, reason: decision.reason },
+        });
+      }
+      sendJson(res, 403, { ok: false, error: decision.reason });
+      return;
+    }
+
+    // 4d-bis. UEBA Behavioral Baseline Check
+    const ueba = anomaly.observeBehavior({
+      identityId: identity.sub,
+      sessionId: identity.sid,
+      serviceId: service.id,
+      tier: service.tier,
+    });
+    if (ueba.killSwitchTriggered) {
+      tcpProxy.killTunnelsForIdentity(identity.sub, 'ueba_auto_kill_switch');
+      sendJson(res, 403, { ok: false, error: 'UEBA_AUTO_CONTAINED' });
+      return;
+    }
+
+    // 4e. Audit & Forward to Hidden Internal/Legacy Backend (Phase 1 + 4)
+    audit.log({
+      eventType: 'PROXY_ACCESS_ALLOWED',
+      severity: 'info',
+      identityId: identity.sub,
+      sessionId: identity.sid,
+      serviceId: service.id,
+      outcome: 'ALLOWED',
+      details: { method: req.method, pathname, certSerial: identity.certSerial },
+    });
+
+    proxyToUpstream(req, res, { service, identity, rawBody });
+  };
+
+  let server;
+  let tlsInfo = null;
+  if (config.tls) {
+    tlsInfo = loadOrCreateTlsCert(config.tlsCertDir || 'data/certs', config.tlsCommonName || 'localhost');
+    server = https.createServer(
+      { key: tlsInfo.key, cert: tlsInfo.cert, minVersion: 'TLSv1.2' },
+      requestHandler
+    );
+  } else {
+    server = http.createServer(requestHandler);
+  }
+
+  return { server, config, store, ca, policy, waf, anomaly, audit, tcpProxy, oidc, saml, ldap, hsm, haBus, tlsInfo };
+}

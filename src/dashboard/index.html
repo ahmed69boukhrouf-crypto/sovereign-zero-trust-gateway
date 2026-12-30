@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>درع الثقة الصفرية السيادي | Sovereign Zero-Trust Control Plane</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 1.35rem; color: var(--accent); }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    input {
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 10px; border-radius: 6px; min-width: 220px;
+    }
+    button {
+      background: var(--accent); color: #0b1120; border: none; padding: 8px 12px;
+      border-radius: 6px; font-weight: 600; cursor: pointer;
+    }
+    button.danger { background: var(--danger); color: #fff; }
+    button.ok { background: var(--ok); color: #0b1120; }
+    button.secondary { background: #374151; color: var(--text); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 16px; overflow: hidden;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: center; }
+    .badge {
+      font-size: 0.75rem; padding: 3px 8px; border-radius: 999px; font-weight: 600;
+      display: inline-block;
+    }
+    .badge.ok { background: rgba(16, 185, 129, 0.2); color: var(--ok); }
+    .badge.danger { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+    .badge.warn { background: rgba(245, 158, 11, 0.2); color: var(--warn); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: right; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; direction: ltr; display: inline-block; }
+    .empty { color: var(--muted); font-size: 0.85rem; padding: 8px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>درع الثقة الصفرية السيادي — لوحة التحكم (`Control Plane`)</h1>
+      <div id="statusBar" style="color: var(--muted); font-size: 0.85rem; margin-top: 4px;">
+        جاهز للاتصال المحلي (`On-Premise`)
+      </div>
+    </div>
+    <div class="controls">
+      <input id="adminKey" type="password" value="" placeholder="أدخل مفتاح الإدارة (Admin Key)" />
+      <button onclick="adminLogin()">دخول آمن (`Cookie`)</button>
+      <button class="secondary" onclick="adminLogout()">خروج</button>
+      <button class="ok" onclick="startPasskeyAuth()">Passkey / FIDO2</button>
+      <button class="secondary" onclick="exportSiem('json')">SIEM JSON</button>
+      <button class="secondary" onclick="exportSiem('syslog')">Syslog</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>الأصول والخدمات المحمية <span id="svcCount" class="badge ok">0</span></h2>
+      <div id="servicesBox" class="empty">سجّل الدخول لعرض الأصول...</div>
+      <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
+        <input id="newSvcId" placeholder="ID (مثلاً: hr-legacy)" style="min-width: 110px; flex: 1;" />
+        <input id="newSvcPrefix" placeholder="/svc/hr" style="min-width: 100px; flex: 1;" />
+        <input id="newSvcTarget" placeholder="http://127.0.0.1:9001" style="min-width: 140px; flex: 1;" />
+        <button class="ok" onclick="addService()">إضافة خدمة</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>الجلسات النشطة وزر القطع الفوري (`Kill Switch`) <span id="sesCount" class="badge ok">0</span></h2>
+      <div id="sessionsBox" class="empty">لا توجد جلسات.</div>
+    </section>
+
+    <section class="card">
+      <h2>طلبات الصلاحيات المؤقتة (`JIT Approvals`) <span id="jitCount" class="badge warn">0</span></h2>
+      <div id="jitBox" class="empty">لا توجد طلبات.</div>
+    </section>
+
+    <section class="card">
+      <h2>التنبيهات الأمنية ودرجات المخاطر (`Alerts & Risk`) <span id="alertCount" class="badge danger">0</span></h2>
+      <div id="alertsBox" class="empty">لا توجد تنبيهات.</div>
+    </section>
+
+    <section class="card" style="grid-column: 1 / -1;">
+      <h2>تسجيلات جلسات SSH / قواعد البيانات (`TCP Session Recordings`) <span id="tcpCount" class="badge ok">0</span></h2>
+      <div id="tcpBox" class="empty">لا توجد جلسات TCP مسجّلة بعد.</div>
+    </section>
+
+    <section class="card" style="grid-column: 1 / -1;">
+      <h2>
+        سجل التدقيق المقاوم للتلاعب (`Tamper-Evident Audit Chain`)
+        <span id="auditIntegrity" class="badge ok">سليم</span>
+      </h2>
+      <div id="auditBox" class="empty">جاري التحميل...</div>
+    </section>
+  </div>
+
+  <script>
+    let csrfToken = '';
+
+    function apiHeaders() {
+      const h = { 'Content-Type': 'application/json' };
+      if (csrfToken) h['X-CSRF-Token'] = csrfToken;
+      return h;
+    }
+
+    async function adminLogin() {
+      const adminKey = document.getElementById('adminKey').value.trim();
+      if (!adminKey) return alert('أدخل مفتاح الإدارة أولاً');
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminKey }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert('فشل الدخول: ' + (data.error || res.status));
+      csrfToken = data.csrfToken;
+      document.getElementById('adminKey').value = '';
+      refreshAll();
+    }
+
+    async function adminLogout() {
+      await fetch('/api/admin/logout', { method: 'POST', headers: apiHeaders() });
+      csrfToken = '';
+      document.getElementById('statusBar').textContent = 'تم تسجيل الخروج بأمان.';
+    }
+
+    async function addService() {
+      const id = document.getElementById('newSvcId').value.trim();
+      const prefix = document.getElementById('newSvcPrefix').value.trim();
+      const target = document.getElementById('newSvcTarget').value.trim();
+      if (!id || !prefix || !target) return alert('أكمل الحقول الثلاثة');
+      await api('/api/services', { method: 'POST', body: JSON.stringify({ id, prefix, target, requireJit: true }) });
+      document.getElementById('newSvcId').value = '';
+      document.getElementById('newSvcPrefix').value = '';
+      document.getElementById('newSvcTarget').value = '';
+      refreshAll();
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, { ...options, headers: { ...apiHeaders(), ...(options.headers || {}) } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }
+
+    async function refreshAll() {
+      try {
+        const data = await api('/api/overview');
+        document.getElementById('statusBar').innerHTML =
+          'CA Fingerprint: <span class="mono">' + data.caFingerprint + '</span> | سلاسل التدقيق: ' +
+          (data.auditIntegrity.valid ? 'سليمة (' + data.auditIntegrity.totalEntries + ' سجل)' : 'تم التلاعب!');
+
+        renderServices(data.services);
+        renderSessions(data.sessions);
+        renderJit(data.jitRequests);
+        renderAlerts(data.alerts);
+        renderTcpRecordings(data.tcpRecordings || []);
+        const auditData = await api('/api/audit');
+        renderAudit(auditData);
+      } catch (err) {
+        document.getElementById('statusBar').textContent = 'خطأ في الاتصال: ' + err.message;
+      }
+    }
+
+    function renderServices(services) {
+      document.getElementById('svcCount').textContent = services.length;
+      document.getElementById('servicesBox').innerHTML = `
+        <table>
+          <thead><tr><th>الخدمة</th><th>المسار</th><th>الحالة</th><th>إجراء</th></tr></thead>
+          <tbody>
+            ${services.map(s => `
+              <tr>
+                <td>${s.name}<br><small style="color:var(--muted)">${s.tier} ${s.requireJit ? '• JIT' : ''}</small></td>
+                <td><span class="mono">${s.prefix}</span></td>
+                <td>${s.isolated ? '<span class="badge danger">معزولة</span>' : '<span class="badge ok">محمية</span>'}</td>
+                <td>
+                  <button class="${s.isolated ? 'ok' : 'danger'}" onclick="toggleService('${s.id}', ${s.isolated})">
+                    ${s.isolated ? 'فك العزل' : 'عزل فوري'}
+                  </button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function renderSessions(sessions) {
+      document.getElementById('sesCount').textContent = sessions.filter(s => s.status === 'active').length;
+      if (!sessions.length) {
+        document.getElementById('sessionsBox').innerHTML = '<div class="empty">لا توجد جلسات حالياً.</div>';
+        return;
+      }
+      document.getElementById('sessionsBox').innerHTML = `
+        <table>
+          <thead><tr><th>الهوية</th><th>الدور</th><th>الحالة</th><th>إجراء</th></tr></thead>
+          <tbody>
+            ${sessions.map(s => `
+              <tr>
+                <td><span class="mono">${s.identityId}</span><br><small class="mono" style="color:var(--muted)">${s.sessionId}</small></td>
+                <td>${s.role}</td>
+                <td><span class="badge ${s.status === 'active' ? 'ok' : 'danger'}">${s.status}</span></td>
+                <td>
+                  ${s.status === 'active'
+                    ? `<button class="danger" onclick="killSession('${s.sessionId}')">قطع فوري</button>`
+                    : '—'}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function renderJit(reqs) {
+      document.getElementById('jitCount').textContent = reqs.filter(r => r.status === 'pending').length;
+      if (!reqs.length) {
+        document.getElementById('jitBox').innerHTML = '<div class="empty">لا توجد طلبات JIT.</div>';
+        return;
+      }
+      document.getElementById('jitBox').innerHTML = `
+        <table>
+          <thead><tr><th>المستخدم</th><th>الخدمة</th><th>الحالة</th><th>قرار</th></tr></thead>
+          <tbody>
+            ${reqs.map(r => `
+              <tr>
+                <td><span class="mono">${r.identityId}</span></td>
+                <td><span class="mono">${r.serviceId}</span> (${r.durationMinutes}m)</td>
+                <td><span class="badge ${r.status === 'approved' ? 'ok' : r.status === 'pending' ? 'warn' : 'danger'}">${r.status}</span></td>
+                <td>
+                  ${r.status === 'pending'
+                    ? `<button class="ok" onclick="decideJit('${r.id}', true)">موافقة</button>
+                       <button class="danger" onclick="decideJit('${r.id}', false)">رفض</button>`
+                    : '—'}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function renderAlerts(alerts) {
+      document.getElementById('alertCount').textContent = alerts.length;
+      if (!alerts.length) {
+        document.getElementById('alertsBox').innerHTML = '<div class="empty">لا توجد تنبيهات أمنية.</div>';
+        return;
+      }
+      document.getElementById('alertsBox').innerHTML = `
+        <table>
+          <thead><tr><th>الإشارة</th><th>الهوية</th><th>الخطورة</th><th>احتواء ذاتي</th></tr></thead>
+          <tbody>
+            ${alerts.slice(0, 12).map(a => `
+              <tr>
+                <td><span class="mono">${a.signalType}</span></td>
+                <td><span class="mono">${a.identityId || '-'}</span></td>
+                <td><span class="badge ${a.riskScore >= 70 ? 'danger' : 'warn'}">${a.riskScore}/100</span></td>
+                <td>${a.autoContained ? '<span class="badge danger">تم العزل</span>' : 'رصد'}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function renderAudit(auditData) {
+      const badge = document.getElementById('auditIntegrity');
+      badge.textContent = auditData.integrity.valid ? 'سلسلة سليمة ✓' : 'تلاعب مكتشف ✗';
+      badge.className = 'badge ' + (auditData.integrity.valid ? 'ok' : 'danger');
+      const entries = auditData.entries || [];
+      if (!entries.length) {
+        document.getElementById('auditBox').innerHTML = '<div class="empty">لا توجد سجلات بعد.</div>';
+        return;
+      }
+      document.getElementById('auditBox').innerHTML = `
+        <table>
+          <thead><tr><th>#</th><th>الحدث</th><th>الهوية</th><th>النتيجة</th><th>التوقيع (`Hash`)</th></tr></thead>
+          <tbody>
+            ${entries.slice(0, 15).map(e => `
+              <tr>
+                <td>${e.seq}</td>
+                <td><span class="mono">${e.eventType}</span></td>
+                <td><span class="mono">${e.identityId || '-'}</span></td>
+                <td><span class="mono">${e.outcome}</span></td>
+                <td><span class="mono" style="color:var(--muted)">${e.hash.slice(0, 16)}…</span></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function renderTcpRecordings(recs) {
+      document.getElementById('tcpCount').textContent = recs.length;
+      if (!recs.length) {
+        document.getElementById('tcpBox').innerHTML = '<div class="empty">لا توجد جلسات TCP/SSH مسجّلة بعد.</div>';
+        return;
+      }
+      document.getElementById('tcpBox').innerHTML = `
+        <table>
+          <thead><tr><th>المعرف</th><th>البروتوكول</th><th>الهوية</th><th>الخدمة</th><th>الحجم (In/Out)</th></tr></thead>
+          <tbody>
+            ${recs.slice(0, 10).map(r => `
+              <tr>
+                <td><span class="mono">${r.id}</span></td>
+                <td><span class="badge ok">${r.protocol}</span></td>
+                <td><span class="mono">${r.identityId}</span></td>
+                <td><span class="mono">${r.serviceId}</span></td>
+                <td><span class="mono">${r.bytesIn}B / ${r.bytesOut}B</span></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    async function startPasskeyAuth() {
+      try {
+        const optRes = await fetch('/auth/webauthn/options', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identityId: 'admin-01' }),
+        });
+        const opts = await optRes.json();
+        if (!opts.ok) throw new Error(opts.error || 'Challenge failed');
+        if (!window.PublicKeyCredential || !navigator.credentials) {
+          alert('تحدي FIDO2 جاهز (' + opts.challenge.slice(0, 12) + '...) لكن المتصفح لا يدعم WebAuthn في هذا السياق (استخدم HTTPS).');
+          return;
+        }
+        const challengeBytes = Uint8Array.from(atob(opts.challenge.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+        await navigator.credentials.get({
+          publicKey: { challenge: challengeBytes, timeout: opts.timeout, userVerification: opts.userVerification },
+        });
+      } catch (err) {
+        alert('WebAuthn / Passkey: ' + err.message);
+      }
+    }
+
+    async function killSession(sessionId) {
+      await api('/api/kill-switch/session', { method: 'POST', body: JSON.stringify({ sessionId, reason: 'dashboard_manual_kill' }) });
+      refreshAll();
+    }
+
+    async function toggleService(serviceId, isolated) {
+      await api('/api/kill-switch/service', {
+        method: 'POST',
+        body: JSON.stringify({ serviceId, action: isolated ? 'unfreeze' : 'freeze', reason: 'dashboard_toggle' }),
+      });
+      refreshAll();
+    }
+
+    async function decideJit(requestId, approve) {
+      await api('/api/jit/decide', { method: 'POST', body: JSON.stringify({ requestId, approve }) });
+      refreshAll();
+    }
+
+    async function exportSiem(format) {
+      const res = await fetch('/api/siem/export?format=' + format, { headers: apiHeaders() });
+      const text = await res.text();
+      const blob = new Blob([text], { type: format === 'syslog' ? 'text/plain' : 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = format === 'syslog' ? 'sovereign-zt-audit.syslog' : 'sovereign-zt-audit.json';
+      a.click();
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 5000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+version: "3.9"
+
+# Production Multi-Node Active-Active HA Stack (Zero Cloud Dependencies)
+# Includes: Nginx HA LB + 2x Sovereign Gateways + Go Data Plane + PostgreSQL 16 + Redis 7 + Keycloak OIDC/SAML
+services:
+  nginx-lb:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./deploy/nginx-ha.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - zt-gateway-1
+      - zt-gateway-2
+
+  zt-dataplane-go:
+    build: .
+    command: ["/usr/local/bin/sovereign-dataplane"]
+    environment:
+      ZT_GO_ADDR: "0.0.0.0:8444"
+      ZT_UPSTREAM: "http://nginx-lb:80"
+      ZT_SSH_BASTION_ADDR: "0.0.0.0:2222"
+    ports:
+      - "8444:8444"
+      - "2222:2222"
+    depends_on:
+      - nginx-lb
+
+  zt-gateway-1:
+    build: .
+    environment:
+      ZT_HOST: "0.0.0.0"
+      ZT_PORT: "8443"
+      ZT_ADMIN_KEY: "${ZT_ADMIN_KEY:-change-me-ha-key}"
+      ZT_REDIS_HOST: "redis-ha"
+      ZT_PG_URL: "postgres://sovereign:sovereign@postgres-ha:5432/sovereign_zt"
+    depends_on:
+      - postgres-ha
+      - redis-ha
+
+  zt-gateway-2:
+    build: .
+    environment:
+      ZT_HOST: "0.0.0.0"
+      ZT_PORT: "8443"
+      ZT_ADMIN_KEY: "${ZT_ADMIN_KEY:-change-me-ha-key}"
+      ZT_REDIS_HOST: "redis-ha"
+      ZT_PG_URL: "postgres://sovereign:sovereign@postgres-ha:5432/sovereign_zt"
+    depends_on:
+      - postgres-ha
+      - redis-ha
+
+  postgres-ha:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sovereign_zt
+      POSTGRES_USER: sovereign
+      POSTGRES_PASSWORD: "${PG_PASS:-sovereign}"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  redis-ha:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+
+  keycloak-idp:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: "${KC_PASS:-admin-change-me}"
+    ports:
+      - "8180:8080"
+
+volumes:
+  pg_data:

