@@ -68,8 +68,8 @@
 <body>
   <div class="wrap">
     <section class="hero">
-      <div class="pill">100% On-Premise • Air-Gapped • Open-Source v1.3.0</div>
-      <h1>Sovereign Zero-Trust &amp; Auto Kill-Switch Gateway</h1>
+      <div class="pill" id="heroPill">100% On-Premise • Air-Gapped • Open-Source v1.3.0</div>
+      <h1 id="heroTitle">Sovereign Zero-Trust &amp; Auto Kill-Switch Gateway</h1>
       <p class="sub">
         Protect legacy systems, internal APIs, SSH bastions, and databases against modern cyberattacks
         without cloud lock-in. Engineered with a high-speed <strong>Go Data Plane</strong>,
@@ -161,6 +161,15 @@
     let risk = 0;
     let frozen = false;
     let seq = 1;
+    const rawOrg = new URLSearchParams(window.location.search).get('org');
+    const orgName = rawOrg ? rawOrg.replace(/[^a-zA-Z0-9\s\-_.&]/g, '').trim().slice(0, 48) : '';
+
+    if (orgName) {
+      document.getElementById('heroPill').textContent = 'Dedicated Sovereign Pilot Preview for ' + orgName + ' • v1.3.0';
+      document.getElementById('heroTitle').textContent = 'Sovereign Zero-Trust Gateway — ' + orgName + ' Edition';
+      document.getElementById('simLog').textContent =
+        '[READY] Sovereign Zero-Trust Gateway Simulator initialized for ' + orgName + ' (100% On-Premise / NIST SP 800-207)...';
+    }
 
     function fakeHash(str) {
       let h = 2166136261;
@@ -207,7 +216,8 @@
       risk = 0;
       frozen = false;
       seq = 1;
-      document.getElementById('simLog').textContent = '[READY] Session reset. Sovereign Zero-Trust Gateway monitoring active...';
+      document.getElementById('simLog').textContent =
+        '[READY] Session reset. Sovereign Zero-Trust Gateway monitoring active' + (orgName ? ' for ' + orgName : '') + '...';
       updateUi();
     }
   </script>
