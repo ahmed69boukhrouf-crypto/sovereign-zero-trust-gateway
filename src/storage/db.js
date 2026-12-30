@@ -133,6 +133,10 @@ export class SovereignStore {
       .run(idObj.id, idObj.name, idObj.role, idObj.vendorScope || null, idObj.publicKeyPem, idObj.registeredAt);
   }
 
+  deleteIdentity(identityId) {
+    this.db.prepare('DELETE FROM identities WHERE id = ?').run(identityId);
+  }
+
   loadIdentities() {
     return this.db.prepare('SELECT * FROM identities').all().map((r) => ({
       id: r.id,

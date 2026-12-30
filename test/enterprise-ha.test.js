@@ -5,6 +5,7 @@ import net from 'node:net';
 import { createZeroTrustGateway } from '../src/gateway/server.js';
 import { Saml2FederationAdapter, LdapActiveDirectoryAdapter } from '../src/auth/saml-ldap.js';
 import { MultiNodeKillSwitchBus } from '../src/storage/ha-adapter.js';
+import { PostgresSovereignStore } from '../src/storage/pg-store.js';
 
 test('Enterprise HA & Federation: SAML 2.0, Direct LDAP, Sealed HSM Rotation, SSH Bastion Guard & Multi-Node Redis RESP', async (t) => {
   const adminKey = 'ha-test-admin-key';
@@ -132,4 +133,54 @@ test('Enterprise HA & Federation: SAML 2.0, Direct LDAP, Sealed HSM Rotation, SS
   assert.match(redisPublishedPayload, /PUBLISH/);
   assert.match(redisPublishedPayload, /compromised-1/);
   bus.close();
+
+  // 6. Real PostgreSQL Storage Driver (pg Pool write-through + schema init verification)
+  const executedSql = [];
+  const mockPool = {
+    query: async (sql, params) => {
+      executedSql.push({ sql, params });
+      return { rows: [] };
+    },
+    end: async () => {},
+  };
+  const pgStore = new PostgresSovereignStore('postgres://sovereign:pass@localhost:5432/sovereign_zt', mockPool);
+  await pgStore.initSchema();
+  pgStore.saveIdentity({
+    id: 'pg-user-1',
+    name: 'PG Officer',
+    role: 'admin',
+    vendorScope: null,
+    publicKeyPem: 'PUB',
+    registeredAt: new Date().toISOString(),
+  });
+  assert.equal(pgStore.loadIdentities().length, 1);
+  assert.ok(executedSql.some((q) => q.sql.includes('CREATE TABLE IF NOT EXISTS zt_identities')));
+  assert.ok(executedSql.some((q) => q.sql.includes('INSERT INTO zt_identities')));
+  await pgStore.close();
+
+  // 7. Identity CRUD API + Upgraded Enterprise Dashboard (KPIs, Identity Manager, Session Replay Player)
+  const enrollRes = await fetch(`${baseUrl}/api/identities`, {
+    method: 'POST',
+    headers: { 'X-Admin-Key': adminKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'ui-officer-01', name: 'Nadia Border', role: 'operator' }),
+  });
+  assert.equal(enrollRes.status, 201);
+  const enrollBody = await enrollRes.json();
+  assert.match(enrollBody.generatedPrivateKeyPem, /BEGIN PRIVATE KEY/);
+
+  const listIdsRes = await fetch(`${baseUrl}/api/identities`, { headers: { 'X-Admin-Key': adminKey } });
+  const { identities } = await listIdsRes.json();
+  assert.ok(identities.some((i) => i.id === 'ui-officer-01'));
+
+  const delIdRes = await fetch(`${baseUrl}/api/identities`, {
+    method: 'DELETE',
+    headers: { 'X-Admin-Key': adminKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'ui-officer-01' }),
+  });
+  assert.equal(delIdRes.status, 200);
+
+  const dashHtml = await (await fetch(`${baseUrl}/dashboard`)).text();
+  assert.match(dashHtml, /Identity Manager/);
+  assert.match(dashHtml, /Session Replay Player/);
+  assert.match(dashHtml, /kpiServices/);
 });

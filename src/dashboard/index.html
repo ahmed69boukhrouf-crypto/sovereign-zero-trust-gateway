@@ -53,6 +53,13 @@
     th { color: var(--muted); font-weight: 500; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; direction: ltr; display: inline-block; }
     .empty { color: var(--muted); font-size: 0.85rem; padding: 8px 0; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .kpi .label { color: var(--muted); font-size: 0.8rem; }
+    .kpi .val { font-size: 1.6rem; font-weight: 700; margin-top: 4px; color: var(--accent); }
+    .modal-bg { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); align-items:center; justify-content:center; z-index:99; }
+    .modal { background:#0f172a; border:1px solid var(--border); border-radius:12px; width:min(760px, 94vw); padding:18px; }
+    .terminal { background:#020617; color:#22c55e; font-family:ui-monospace,monospace; direction:ltr; padding:12px; border-radius:8px; height:260px; overflow:auto; white-space:pre-wrap; font-size:0.85rem; margin:12px 0; }
   </style>
 </head>
 <body>
@@ -72,6 +79,14 @@
       <button class="secondary" onclick="exportSiem('syslog')">Syslog</button>
     </div>
   </header>
+
+  <section class="kpis">
+    <div class="kpi"><div class="label">الخدمات المحمية</div><div id="kpiServices" class="val">0</div></div>
+    <div class="kpi"><div class="label">الهويات المسجّلة</div><div id="kpiIdentities" class="val">0</div></div>
+    <div class="kpi"><div class="label">الجلسات النشطة</div><div id="kpiSessions" class="val" style="color:var(--ok)">0</div></div>
+    <div class="kpi"><div class="label">طلبات JIT معلّقة</div><div id="kpiJit" class="val" style="color:var(--warn)">0</div></div>
+    <div class="kpi"><div class="label">التنبيهات الأمنية</div><div id="kpiAlerts" class="val" style="color:var(--danger)">0</div></div>
+  </section>
 
   <div class="grid">
     <section class="card">
@@ -100,8 +115,19 @@
       <div id="alertsBox" class="empty">لا توجد تنبيهات.</div>
     </section>
 
+    <section class="card">
+      <h2>إدارة الهويات والمفاتيح (`Identity Manager`) <span id="idCount" class="badge ok">0</span></h2>
+      <div id="identitiesBox" class="empty">سجّل الدخول لعرض الهويات...</div>
+      <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
+        <input id="newId" placeholder="ID (مثلاً: op-02)" style="min-width: 100px; flex: 1;" />
+        <input id="newIdName" placeholder="الاسم" style="min-width: 100px; flex: 1;" />
+        <input id="newIdRole" placeholder="الدور (admin/operator/vendor)" style="min-width: 120px; flex: 1;" />
+        <button class="ok" onclick="enrollIdentity()">توليد هوية ومفتاح</button>
+      </div>
+    </section>
+
     <section class="card" style="grid-column: 1 / -1;">
-      <h2>تسجيلات جلسات SSH / قواعد البيانات (`TCP Session Recordings`) <span id="tcpCount" class="badge ok">0</span></h2>
+      <h2>تسجيلات جلسات SSH / قواعد البيانات (`Session Replay Player`) <span id="tcpCount" class="badge ok">0</span></h2>
       <div id="tcpBox" class="empty">لا توجد جلسات TCP مسجّلة بعد.</div>
     </section>
 
@@ -112,6 +138,21 @@
       </h2>
       <div id="auditBox" class="empty">جاري التحميل...</div>
     </section>
+  </div>
+
+  <div id="replayModal" class="modal-bg">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h2 style="margin:0; font-size:1.05rem;">مشغّل إعادة عرض الجلسة (`SSH / SQL Session Replay`)</h2>
+        <button class="danger" onclick="closeReplay()">إغلاق</button>
+      </div>
+      <div id="replayMeta" style="color:var(--muted); font-size:0.8rem; margin-top:6px;"></div>
+      <div id="replayTerminal" class="terminal"></div>
+      <div style="display:flex; gap:8px;">
+        <button class="ok" onclick="startReplayPlayback()">تشغيل (`Play`)</button>
+        <button class="secondary" onclick="pauseReplayPlayback()">إيقاف مؤقت (`Pause`)</button>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -169,7 +210,14 @@
           'CA Fingerprint: <span class="mono">' + data.caFingerprint + '</span> | سلاسل التدقيق: ' +
           (data.auditIntegrity.valid ? 'سليمة (' + data.auditIntegrity.totalEntries + ' سجل)' : 'تم التلاعب!');
 
+        document.getElementById('kpiServices').textContent = (data.services || []).length;
+        document.getElementById('kpiIdentities').textContent = (data.identities || []).length;
+        document.getElementById('kpiSessions').textContent = (data.sessions || []).filter(s => s.status === 'active').length;
+        document.getElementById('kpiJit').textContent = (data.jitRequests || []).filter(r => r.status === 'pending').length;
+        document.getElementById('kpiAlerts').textContent = (data.alerts || []).length;
+
         renderServices(data.services);
+        renderIdentities(data.identities || []);
         renderSessions(data.sessions);
         renderJit(data.jitRequests);
         renderAlerts(data.alerts);
@@ -304,7 +352,66 @@
         </table>`;
     }
 
+    let cachedRecordings = [];
+    let replayLines = [];
+    let replayIdx = 0;
+    let replayTimer = null;
+
+    function renderIdentities(ids) {
+      document.getElementById('idCount').textContent = ids.length;
+      if (!ids.length) {
+        document.getElementById('identitiesBox').innerHTML = '<div class="empty">لا توجد هويات.</div>';
+        return;
+      }
+      document.getElementById('identitiesBox').innerHTML = `
+        <table>
+          <thead><tr><th>المعرف</th><th>الدور</th><th>الحالة</th><th>إجراء</th></tr></thead>
+          <tbody>
+            ${ids.map(i => `
+              <tr>
+                <td><span class="mono">${i.id}</span><br><small style="color:var(--muted)">${i.name}</small></td>
+                <td>${i.role}</td>
+                <td>${i.frozen ? '<span class="badge danger">مجمّد</span>' : '<span class="badge ok">نشط</span>'}</td>
+                <td>
+                  <button class="${i.frozen ? 'ok' : 'danger'}" onclick="toggleFreezeIdentity('${i.id}', ${i.frozen})">
+                    ${i.frozen ? 'فك التجميد' : 'تجميد فوري'}
+                  </button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    async function enrollIdentity() {
+      const id = document.getElementById('newId').value.trim();
+      const name = document.getElementById('newIdName').value.trim() || id;
+      const role = document.getElementById('newIdRole').value.trim() || 'operator';
+      if (!id) return alert('أدخل معرف الهوية');
+      const res = await api('/api/identities', { method: 'POST', body: JSON.stringify({ id, name, role }) });
+      if (res.generatedPrivateKeyPem) {
+        const blob = new Blob([res.generatedPrivateKeyPem], { type: 'application/x-pem-file' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = id + '.private.pem';
+        a.click();
+      }
+      document.getElementById('newId').value = '';
+      document.getElementById('newIdName').value = '';
+      document.getElementById('newIdRole').value = '';
+      refreshAll();
+    }
+
+    async function toggleFreezeIdentity(identityId, frozen) {
+      await api('/api/kill-switch/identity', {
+        method: 'POST',
+        body: JSON.stringify({ identityId, action: frozen ? 'unfreeze' : 'freeze', reason: 'dashboard_identity_toggle' }),
+      });
+      refreshAll();
+    }
+
     function renderTcpRecordings(recs) {
+      cachedRecordings = recs;
       document.getElementById('tcpCount').textContent = recs.length;
       if (!recs.length) {
         document.getElementById('tcpBox').innerHTML = '<div class="empty">لا توجد جلسات TCP/SSH مسجّلة بعد.</div>';
@@ -312,19 +419,50 @@
       }
       document.getElementById('tcpBox').innerHTML = `
         <table>
-          <thead><tr><th>المعرف</th><th>البروتوكول</th><th>الهوية</th><th>الخدمة</th><th>الحجم (In/Out)</th></tr></thead>
+          <thead><tr><th>المعرف</th><th>البروتوكول</th><th>الهوية</th><th>الحجم</th><th>إعادة العرض</th></tr></thead>
           <tbody>
-            ${recs.slice(0, 10).map(r => `
+            ${recs.slice(0, 10).map((r, idx) => `
               <tr>
                 <td><span class="mono">${r.id}</span></td>
                 <td><span class="badge ok">${r.protocol}</span></td>
                 <td><span class="mono">${r.identityId}</span></td>
-                <td><span class="mono">${r.serviceId}</span></td>
                 <td><span class="mono">${r.bytesIn}B / ${r.bytesOut}B</span></td>
+                <td><button class="secondary" onclick="openReplay(${idx})">إعادة عرض</button></td>
               </tr>
             `).join('')}
           </tbody>
         </table>`;
+    }
+
+    function openReplay(index) {
+      const rec = cachedRecordings[index];
+      if (!rec) return;
+      document.getElementById('replayMeta').textContent =
+        rec.id + ' | ' + rec.protocol + ' | ' + rec.identityId + ' -> ' + rec.serviceId;
+      replayLines = (rec.transcript || '(empty transcript)').split('\n');
+      replayIdx = 0;
+      document.getElementById('replayTerminal').textContent = '';
+      document.getElementById('replayModal').style.display = 'flex';
+      startReplayPlayback();
+    }
+
+    function startReplayPlayback() {
+      pauseReplayPlayback();
+      const term = document.getElementById('replayTerminal');
+      replayTimer = setInterval(() => {
+        if (replayIdx >= replayLines.length) { pauseReplayPlayback(); return; }
+        term.textContent += replayLines[replayIdx++] + '\n';
+        term.scrollTop = term.scrollHeight;
+      }, 250);
+    }
+
+    function pauseReplayPlayback() {
+      if (replayTimer) { clearInterval(replayTimer); replayTimer = null; }
+    }
+
+    function closeReplay() {
+      pauseReplayPlayback();
+      document.getElementById('replayModal').style.display = 'none';
     }
 
     async function startPasskeyAuth() {

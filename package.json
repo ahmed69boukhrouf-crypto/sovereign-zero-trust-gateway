@@ -14,5 +14,8 @@
     "security:redteam": "node scripts/red-team.js",
     "perf:load": "node scripts/load-test.js",
     "package:offline": "node scripts/package-offline.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

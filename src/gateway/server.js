@@ -12,6 +12,7 @@ import { VirtualPatchingWaf } from '../security/waf.js';
 import { AnomalyAndKillSwitchEngine } from '../security/anomaly.js';
 import { TamperEvidentAuditLogger } from '../audit/logger.js';
 import { SovereignStore } from '../storage/db.js';
+import { PostgresSovereignStore } from '../storage/pg-store.js';
 import { ZeroTrustTcpProxyManager } from '../proxy/tcp-proxy.js';
 import { OidcFederationAdapter } from '../auth/oidc.js';
 import { Saml2FederationAdapter, LdapActiveDirectoryAdapter } from '../auth/saml-ldap.js';
@@ -90,7 +91,14 @@ export function createZeroTrustGateway(customConfig = {}) {
     ...customConfig,
     services: { ...(customConfig.services || DEFAULT_CONFIG.services) },
   };
-  const store = config.dbPath === null ? null : new SovereignStore(config.dbPath || ':memory:');
+  const pgUrl = config.pgUrl || process.env.ZT_PG_URL || null;
+  const store =
+    config.storeOverride ||
+    (pgUrl
+      ? new PostgresSovereignStore(pgUrl)
+      : config.dbPath === null
+        ? null
+        : new SovereignStore(config.dbPath || ':memory:'));
   if (store) {
     for (const svc of store.loadServices()) {
       config.services[svc.id] = svc;
@@ -470,6 +478,14 @@ export function createZeroTrustGateway(customConfig = {}) {
             ...s,
             isolated: policy.frozenServices.has(s.id),
           })),
+          identities: Array.from(ca.identities.values()).map((i) => ({
+            id: i.id,
+            name: i.name,
+            role: i.role,
+            vendorScope: i.vendorScope,
+            registeredAt: i.registeredAt,
+            frozen: ca.frozenIdentities.has(i.id),
+          })),
           sessions: ca.listSessions(),
           frozenIdentities: ca.listFrozenIdentities(),
           frozenServices: policy.listFrozenServices(),
@@ -571,6 +587,69 @@ export function createZeroTrustGateway(customConfig = {}) {
           eventType: 'SERVICE_REMOVED',
           severity: 'medium',
           serviceId: body.id,
+          outcome: 'REMOVED',
+        });
+        sendJson(res, 200, { ok: true, removedId: body.id });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/identities') {
+        const list = Array.from(ca.identities.values()).map((i) => ({
+          id: i.id,
+          name: i.name,
+          role: i.role,
+          vendorScope: i.vendorScope,
+          registeredAt: i.registeredAt,
+          frozen: ca.frozenIdentities.has(i.id),
+        }));
+        sendJson(res, 200, { ok: true, identities: list });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/identities') {
+        const body = JSON.parse(rawBody || '{}');
+        if (!body.id || !body.role) {
+          sendJson(res, 400, { ok: false, error: 'ID_AND_ROLE_REQUIRED' });
+          return;
+        }
+        let generatedPrivateKeyPem = null;
+        let publicKeyPem = body.publicKeyPem;
+        if (!publicKeyPem) {
+          const kp = SovereignIdentityAuthority.generateClientKeyPair();
+          publicKeyPem = kp.publicKeyPem;
+          generatedPrivateKeyPem = kp.privateKeyPem;
+        }
+        const registered = ca.registerIdentity({
+          id: body.id,
+          name: body.name || body.id,
+          role: body.role,
+          vendorScope: body.vendorScope || null,
+          publicKeyPem,
+        });
+        audit.log({
+          eventType: 'IDENTITY_ENROLLED',
+          severity: 'info',
+          identityId: registered.id,
+          outcome: 'ENROLLED',
+          details: { role: registered.role, vendorScope: registered.vendorScope },
+        });
+        sendJson(res, 201, { ok: true, identity: registered, generatedPrivateKeyPem });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname === '/api/identities') {
+        const body = JSON.parse(rawBody || '{}');
+        if (!body.id || !ca.identities.has(body.id)) {
+          sendJson(res, 404, { ok: false, error: 'IDENTITY_NOT_FOUND' });
+          return;
+        }
+        ca.freezeIdentity(body.id, 'identity_deleted');
+        ca.identities.delete(body.id);
+        if (store && typeof store.deleteIdentity === 'function') store.deleteIdentity(body.id);
+        audit.log({
+          eventType: 'IDENTITY_REMOVED',
+          severity: 'medium',
+          identityId: body.id,
           outcome: 'REMOVED',
         });
         sendJson(res, 200, { ok: true, removedId: body.id });
