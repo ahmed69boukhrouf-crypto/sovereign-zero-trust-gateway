@@ -56,4 +56,4 @@ Ahmed Boukhrouf
   - `Threat Intelligence & CISA KEV Feed` (Online & Offline)
   - `Real SSH-2.0 Bastion` (`golang.org/x/crypto/ssh`) + `TLS-Terminated SQL Guard` + `Kubernetes API Guard` + `RDP Video Recording` (`Guacamole` sidecar)
 - **Réponse autonome & Audit :** `UEBA` comportemental, `Auto Kill-Switch` (`< 1ms`), `SoftHSM` avec rotation de clés sans coupure, journal d'audit chaîné `SHA-256` inviolable, export `SIEM (RFC 5424 Syslog / JSON)`, et `CycloneDX 1.5 SBOM`.
-- **Conformité vérifiée :** `NIST SP 800-207` & `OWASP ASVS L2/L3` (`100%`), `GitHub CodeQL SAST`, `OpenSSF Scorecard`.
+- **Conformité & Souveraineté réglementaire :** `NIST SP 800-207` & `OWASP ASVS L2/L3` (`100%`), aligné **`CNDP (Loi 09-08)`** (résidence locale stricte des données), directives **`DGSSI`** (isolation du plan d'administration, PAM/Bastion, traçabilité inviolable) et **`NIS2 / GDPR`** (isolation prestataires, confinement autonome `< 3ms`).

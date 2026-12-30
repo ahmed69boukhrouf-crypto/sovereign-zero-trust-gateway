@@ -14,16 +14,16 @@
 
 ---
 
-## قالب رسالة المتابعة القصيرة (3 أسطر — تُرسل بعد 48 ساعة لمن لم يرد)
+## قالب رسالة المتابعة القصيرة (3 أسطر — بالخطاب السيادي القانوني بعد 48 ساعة لمن لم يرد)
 
-**Objet :** `Re: Démo personnalisée Sovereign Zero-Trust pour [Nom de l'entreprise]`
+**Objet :** `Re: Démo souveraine (Loi 09-08 / DGSSI / NIS2) pour [Nom de l'entreprise]`
 
 Bonjour,
 
-Je me permets une courte relance — j'ai préparé un aperçu interactif dédié à **[Nom de l'entreprise]** (testable en 30 secondes sans installation) :  
+Je me permets une courte relance — vos données et clés ne quittent jamais vos serveurs (aligné **CNDP Loi 09-08 / DGSSI / NIS2**). J'ai préparé un aperçu interactif dédié à **[Nom de l'entreprise]** (testable en 30 secondes) :  
 [LIEN_PERSONNALISÉ]
 
-Voici également notre rapport public d'audit (`NIST SP 800-207 / OWASP ASVS 100%` + `142 231 tests Go Fuzzing`) :  
+Rapport public d'audit (`10/10 Live Adversarial Gauntlet` + `NIST SP 800-207` + `142 231 tests Go Fuzzing`) :  
 https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/blob/main/reports/CERTIFICATION_READINESS_REPORT.md
 
 Souhaitez-vous que nous planifiions 10 minutes cette semaine ?
