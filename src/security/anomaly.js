@@ -6,12 +6,13 @@ import crypto from 'node:crypto';
  * revokes JIT grants, and freezes compromised identities when risk >= threshold.
  */
 export class AnomalyAndKillSwitchEngine {
-  constructor({ config, ca, policy, audit, store = null }) {
+  constructor({ config, ca, policy, audit, store = null, notifier = null }) {
     this.config = config;
     this.ca = ca;
     this.policy = policy;
     this.audit = audit;
     this.store = store;
+    this.notifier = notifier;
     this.riskScores = new Map(); // identityId -> { score, events: [] }
     this.alerts = this.store ? this.store.loadAlerts(200) : [];
     // UEBA Behavioral Baseline per identity
@@ -165,6 +166,9 @@ export class AnomalyAndKillSwitchEngine {
     };
     this.alerts.push(killAlert);
     if (this.store) this.store.saveAlert(killAlert);
+    if (this.notifier) {
+      this.notifier.notifyCritical(killAlert).catch(() => {});
+    }
 
     this.audit.log({
       eventType: 'AUTO_KILL_SWITCH',

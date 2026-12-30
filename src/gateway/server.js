@@ -12,6 +12,7 @@ import { VirtualPatchingWaf } from '../security/waf.js';
 import { AnomalyAndKillSwitchEngine } from '../security/anomaly.js';
 import { KubernetesApiGuard } from '../security/k8s-guard.js';
 import { ThreatIntelEngine } from '../security/threat-intel.js';
+import { RealTimeAlertNotifier } from '../security/notifier.js';
 import { TamperEvidentAuditLogger } from '../audit/logger.js';
 import { SovereignStore } from '../storage/db.js';
 import { PostgresSovereignStore } from '../storage/pg-store.js';
@@ -112,7 +113,8 @@ export function createZeroTrustGateway(customConfig = {}) {
   const waf = new VirtualPatchingWaf(config);
   const k8sGuard = new KubernetesApiGuard();
   const threatIntel = new ThreatIntelEngine();
-  const anomaly = new AnomalyAndKillSwitchEngine({ config, ca, policy, audit, store });
+  const notifier = new RealTimeAlertNotifier({ webhookUrl: config.alertWebhookUrl });
+  const anomaly = new AnomalyAndKillSwitchEngine({ config, ca, policy, audit, store, notifier });
   const tcpProxy = new ZeroTrustTcpProxyManager({ audit, store });
   const oidc = new OidcFederationAdapter({ config, ca, audit });
   const saml = new Saml2FederationAdapter({ config, ca, audit });
@@ -1002,5 +1004,5 @@ export function createZeroTrustGateway(customConfig = {}) {
     server = http.createServer(requestHandler);
   }
 
-  return { server, config, store, ca, policy, waf, k8sGuard, threatIntel, anomaly, audit, tcpProxy, oidc, saml, ldap, hsm, haBus, tlsInfo };
+  return { server, config, store, ca, policy, waf, k8sGuard, threatIntel, notifier, anomaly, audit, tcpProxy, oidc, saml, ldap, hsm, haBus, tlsInfo };
 }

@@ -158,4 +158,30 @@ test('v1.3.0 Upgrades: TLS-Terminated SQL Guard, Kubernetes API Guard, & Threat 
     sock.on('error', reject);
   });
   assert.match(tlsGuardOut, /SQL-GUARD-DROP/);
+
+  // 5. 24/7 Real-Time Webhook Alert Notifier
+  const { RealTimeAlertNotifier } = await import('../src/security/notifier.js');
+  let webhookReceived = null;
+  const httpMod = await import('node:http');
+  const webhookSrv = httpMod.default.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      webhookReceived = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      res.writeHead(200);
+      res.end('ok');
+    });
+  });
+  await new Promise((resolve) => webhookSrv.listen(0, '127.0.0.1', resolve));
+  const whUrl = `http://127.0.0.1:${webhookSrv.address().port}/hook`;
+  const notifier = new RealTimeAlertNotifier({ webhookUrl: whUrl });
+  const notifRes = await notifier.notifyCritical({
+    signalType: 'AUTO_KILL_SWITCH_TRIGGERED',
+    identityId: 'k8s-op',
+    riskScore: 95,
+    autoContained: true,
+  });
+  webhookSrv.close();
+  assert.equal(notifRes.sent, true);
+  assert.match(webhookReceived.text, /AUTO_KILL_SWITCH_TRIGGERED/);
 });
