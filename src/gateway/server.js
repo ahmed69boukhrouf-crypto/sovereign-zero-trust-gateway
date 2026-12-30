@@ -10,6 +10,8 @@ import { loadOrCreateTlsCert } from '../crypto/tls.js';
 import { PolicyEngine } from '../policy/engine.js';
 import { VirtualPatchingWaf } from '../security/waf.js';
 import { AnomalyAndKillSwitchEngine } from '../security/anomaly.js';
+import { KubernetesApiGuard } from '../security/k8s-guard.js';
+import { ThreatIntelEngine } from '../security/threat-intel.js';
 import { TamperEvidentAuditLogger } from '../audit/logger.js';
 import { SovereignStore } from '../storage/db.js';
 import { PostgresSovereignStore } from '../storage/pg-store.js';
@@ -108,6 +110,8 @@ export function createZeroTrustGateway(customConfig = {}) {
   const ca = new SovereignIdentityAuthority(config, store);
   const policy = new PolicyEngine(config, store);
   const waf = new VirtualPatchingWaf(config);
+  const k8sGuard = new KubernetesApiGuard();
+  const threatIntel = new ThreatIntelEngine();
   const anomaly = new AnomalyAndKillSwitchEngine({ config, ca, policy, audit, store });
   const tcpProxy = new ZeroTrustTcpProxyManager({ audit, store });
   const oidc = new OidcFederationAdapter({ config, ca, audit });
@@ -194,6 +198,19 @@ export function createZeroTrustGateway(customConfig = {}) {
     const pathname = url.pathname;
     const clientIp = getClientIp(req);
     const deviceFingerprint = getDeviceFingerprint(req);
+
+    // 0. Threat Intelligence IP IoC Pre-Filter (blocks known malicious IPs before auth)
+    const ipThreat = threatIntel.checkIp(clientIp);
+    if (ipThreat.blocked) {
+      audit.log({
+        eventType: 'THREAT_INTEL_IP_BLOCKED',
+        severity: 'critical',
+        outcome: 'BLOCKED',
+        details: { clientIp, source: ipThreat.source, pathname },
+      });
+      sendJson(res, 403, { ok: false, error: 'THREAT_INTEL_IP_BLOCKED', source: ipThreat.source });
+      return;
+    }
 
     let rawBody = '';
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -512,9 +529,28 @@ export function createZeroTrustGateway(customConfig = {}) {
           protocol: body.protocol || 'ssh',
           targetHost: body.targetHost,
           targetPort: Number(body.targetPort),
+          useTls: Boolean(body.useTls),
           maxDurationMs: body.maxDurationMs || 15 * 60 * 1000,
         });
         sendJson(res, 201, { ok: true, tunnel });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/threat-intel/status') {
+        sendJson(res, 200, { ok: true, threatIntel: threatIntel.status() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/threat-intel/sync') {
+        const body = JSON.parse(rawBody || '{}');
+        const status = threatIntel.loadFeed(body);
+        audit.log({
+          eventType: 'THREAT_INTEL_SYNCED',
+          severity: 'info',
+          outcome: 'UPDATED',
+          details: status,
+        });
+        sendJson(res, 200, { ok: true, threatIntel: status });
         return;
       }
 
@@ -827,6 +863,26 @@ export function createZeroTrustGateway(customConfig = {}) {
       return;
     }
 
+    // 4c-0. Threat Intelligence CISA KEV Signature Check
+    const kevHit = threatIntel.checkKevSignatures(`${req.url} ${rawBody}`);
+    if (kevHit.blocked) {
+      const sig = anomaly.recordSignal({
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        signalType: `THREAT_INTEL_KEV_${kevHit.cveId}`,
+        points: 60,
+        severity: 'critical',
+        details: kevHit,
+      });
+      sendJson(res, 403, {
+        ok: false,
+        error: 'THREAT_INTEL_KEV_BLOCKED',
+        cveId: kevHit.cveId,
+        killSwitchTriggered: sig.killSwitchTriggered,
+      });
+      return;
+    }
+
     // 4c. Virtual Patching WAF Inspection (Phase 3)
     const wafResult = waf.inspectRequest({ url: req.url, headers: req.headers, body: rawBody });
     if (wafResult.blocked) {
@@ -883,6 +939,30 @@ export function createZeroTrustGateway(customConfig = {}) {
       return;
     }
 
+    // 4d-0. Kubernetes API Guard (when service tier is 'kubernetes' or prefix starts with /svc/k8s)
+    if (service.tier === 'kubernetes' || service.prefix.startsWith('/svc/k8s')) {
+      const k8sPath = pathname.slice(service.prefix.length) || '/';
+      const k8sRes = k8sGuard.inspect({ method: req.method, k8sPath, role: identity.role });
+      if (k8sRes.blocked) {
+        const sig = anomaly.recordSignal({
+          identityId: identity.sub,
+          sessionId: identity.sid,
+          signalType: `K8S_GUARD_${k8sRes.category}`,
+          points: k8sRes.riskPoints,
+          severity: k8sRes.severity,
+          details: k8sRes,
+        });
+        sendJson(res, 403, {
+          ok: false,
+          error: 'K8S_GUARD_BLOCKED',
+          ruleId: k8sRes.ruleId,
+          category: k8sRes.category,
+          killSwitchTriggered: sig.killSwitchTriggered,
+        });
+        return;
+      }
+    }
+
     // 4d-bis. UEBA Behavioral Baseline Check
     const ueba = anomaly.observeBehavior({
       identityId: identity.sub,
@@ -922,5 +1002,5 @@ export function createZeroTrustGateway(customConfig = {}) {
     server = http.createServer(requestHandler);
   }
 
-  return { server, config, store, ca, policy, waf, anomaly, audit, tcpProxy, oidc, saml, ldap, hsm, haBus, tlsInfo };
+  return { server, config, store, ca, policy, waf, k8sGuard, threatIntel, anomaly, audit, tcpProxy, oidc, saml, ldap, hsm, haBus, tlsInfo };
 }

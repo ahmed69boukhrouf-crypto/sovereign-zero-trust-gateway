@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
+import tls from 'node:tls';
+import { generateSelfSignedTlsCert } from '../crypto/tls.js';
 
 // Destructive / exfiltration SQL statements blocked in Protocol-Aware Database mode
 const DANGEROUS_SQL_PATTERNS = [
@@ -30,16 +32,26 @@ export class ZeroTrustTcpProxyManager {
   }
 
   /**
-   * Open an ephemeral Zero-Trust TCP tunnel to a protected SSH / DB / RDP backend.
+   * Open an ephemeral Zero-Trust TCP (or TLS-Terminated SQL) tunnel to a protected SSH / DB / RDP backend.
+   * When `useTls: true`, terminates TLS inside the proxy so SQL Guard can inspect encrypted DB queries!
    */
-  async openTunnel({ identityId, sessionId, serviceId, protocol = 'ssh', targetHost, targetPort, maxDurationMs = 15 * 60 * 1000 }) {
+  async openTunnel({
+    identityId,
+    sessionId,
+    serviceId,
+    protocol = 'ssh',
+    targetHost,
+    targetPort,
+    useTls = false,
+    maxDurationMs = 15 * 60 * 1000,
+  }) {
     const tunnelId = `tun_${crypto.randomBytes(6).toString('hex')}`;
     const sockets = new Set();
     const recording = {
       id: `rec_${crypto.randomBytes(6).toString('hex')}`,
       identityId,
       serviceId,
-      protocol,
+      protocol: useTls ? `${protocol}+tls` : protocol,
       startedAt: new Date().toISOString(),
       endedAt: null,
       bytesIn: 0,
@@ -47,7 +59,7 @@ export class ZeroTrustTcpProxyManager {
       transcript: '',
     };
 
-    const server = net.createServer((clientSocket) => {
+    const onClientConnection = (clientSocket) => {
       sockets.add(clientSocket);
       const upstream = net.createConnection({ host: targetHost, port: targetPort });
       sockets.add(upstream);
@@ -138,7 +150,15 @@ export class ZeroTrustTcpProxyManager {
       clientSocket.on('error', cleanup);
       upstream.on('close', cleanup);
       upstream.on('error', cleanup);
-    });
+    };
+
+    let server;
+    if (useTls) {
+      const { keyPem, certPem } = generateSelfSignedTlsCert({ commonName: 'localhost' });
+      server = tls.createServer({ key: keyPem, cert: certPem, minVersion: 'TLSv1.2' }, onClientConnection);
+    } else {
+      server = net.createServer(onClientConnection);
+    }
 
     await new Promise((resolve, reject) => {
       server.once('error', reject);

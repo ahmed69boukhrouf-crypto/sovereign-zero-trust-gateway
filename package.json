@@ -9,7 +9,7 @@
     "start:cluster": "node src/cluster.js",
     "setup": "node scripts/setup-cli.js",
     "demo-legacy": "node src/legacy/demo-service.js",
-    "test": "node --test test/gateway.test.js test/enterprise.test.js test/enterprise-ha.test.js",
+    "test": "node --test test/gateway.test.js test/enterprise.test.js test/enterprise-ha.test.js test/v13.test.js",
     "demo:lab": "node scripts/demo-lab.js",
     "security:redteam": "node scripts/red-team.js",
     "audit:compliance": "node scripts/compliance-audit.js",

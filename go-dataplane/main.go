@@ -40,12 +40,50 @@ var wafRules = []wafRule{
 type rateLimiter struct {
 	mu      sync.Mutex
 	buckets map[string][]int64
+	strikes map[string]int
+	banned  map[string]int64
 	limit   int
 	window  int64
+	banMs   int64
 }
 
 func newRateLimiter(limit int, windowMs int64) *rateLimiter {
-	return &rateLimiter{buckets: make(map[string][]int64), limit: limit, window: windowMs}
+	return &rateLimiter{
+		buckets: make(map[string][]int64),
+		strikes: make(map[string]int),
+		banned:  make(map[string]int64),
+		limit:   limit,
+		window:  windowMs,
+		banMs:   5 * 60 * 1000, // 5-minute adaptive L7 auto-ban
+	}
+}
+
+func (rl *rateLimiter) isBanned(key string) bool {
+	now := time.Now().UnixMilli()
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	exp, ok := rl.banned[key]
+	if !ok {
+		return false
+	}
+	if now > exp {
+		delete(rl.banned, key)
+		delete(rl.strikes, key)
+		return false
+	}
+	return true
+}
+
+func (rl *rateLimiter) recordStrike(key string, threshold int) bool {
+	now := time.Now().UnixMilli()
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	rl.strikes[key]++
+	if rl.strikes[key] >= threshold {
+		rl.banned[key] = now + rl.banMs
+		return true
+	}
+	return false
 }
 
 func (rl *rateLimiter) allow(key string) bool {
@@ -139,18 +177,26 @@ func main() {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		totalReqs.Add(1)
 		clientKey := strings.Split(r.RemoteAddr, ":")[0]
+		if rl.isBanned(clientKey) {
+			blockedReqs.Add(1)
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "L7_AUTO_IP_BANNED"})
+			return
+		}
 		if !rl.allow(clientKey) {
 			blockedReqs.Add(1)
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "RATE_LIMIT_EXCEEDED"})
+			banned := rl.recordStrike(clientKey, 3)
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "RATE_LIMIT_EXCEEDED", "autoBanned": banned})
 			return
 		}
 		if hit := inspectWAF(r.URL.RequestURI(), r.UserAgent()); hit != nil {
 			blockedReqs.Add(1)
+			banned := rl.recordStrike(clientKey, 2)
 			writeJSON(w, http.StatusForbidden, map[string]any{
-				"ok":       false,
-				"error":    "VIRTUAL_PATCH_BLOCKED",
-				"ruleId":   hit.ID,
-				"category": hit.Category,
+				"ok":         false,
+				"error":      "VIRTUAL_PATCH_BLOCKED",
+				"ruleId":     hit.ID,
+				"category":   hit.Category,
+				"autoBanned": banned,
 			})
 			return
 		}

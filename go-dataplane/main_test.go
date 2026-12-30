@@ -31,4 +31,16 @@ func TestWafAndSshBastionGuard(t *testing.T) {
 	if rec.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatal("missing security header X-Frame-Options")
 	}
+
+	// Test v1.3.0 Adaptive L7 Auto IP-Ban
+	rl := newRateLimiter(10, 10000)
+	if rl.isBanned("10.0.0.9") {
+		t.Fatal("IP should not be banned initially")
+	}
+	if rl.recordStrike("10.0.0.9", 2) {
+		t.Fatal("IP should not be banned on 1st strike")
+	}
+	if !rl.recordStrike("10.0.0.9", 2) || !rl.isBanned("10.0.0.9") {
+		t.Fatal("IP should be auto-banned on 2nd strike")
+	}
 }
