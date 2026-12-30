@@ -1,0 +1,27 @@
+version: "3.9"
+
+# Optional Enterprise RDP (Windows) Video Session Recording Sidecar via Apache Guacamole (Apache-2.0)
+# Sovereign Zero-Trust Gateway handles FIDO2/OIDC/JIT/Auto Kill-Switch;
+# Guacamole runs strictly on the internal network and records RDP video sessions to ./rdp-recordings.
+services:
+  guacd:
+    image: guacamole/guacd:1.5.5
+    restart: unless-stopped
+    volumes:
+      - rdp_recordings:/recordings
+
+  guacamole-rdp:
+    image: guacamole/guacamole:1.5.5
+    restart: unless-stopped
+    environment:
+      GUACD_HOSTNAME: guacd
+      RECORDING_SEARCH_PATH: /recordings
+    ports:
+      - "127.0.0.1:8088:8080" # Bound strictly to localhost — accessed ONLY through Sovereign Zero-Trust Gateway (/svc/rdp)
+    volumes:
+      - rdp_recordings:/recordings
+    depends_on:
+      - guacd
+
+volumes:
+  rdp_recordings:
