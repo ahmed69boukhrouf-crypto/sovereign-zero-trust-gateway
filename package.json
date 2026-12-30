@@ -1,6 +1,6 @@
 {
   "name": "sovereign-zero-trust-gateway",
-  "version": "1.0.0",
+  "version": "1.4.0",
   "description": "Sovereign On-Premise Zero-Trust & Auto Kill-Switch Control Plane",
   "type": "module",
   "main": "src/index.js",

@@ -2,6 +2,7 @@ node_modules/
 data/
 dist/
 pilot/
+reports/PILOT_EXECUTIVE_REPORT.md
 .env.sovereign
 *.exe
 *.log

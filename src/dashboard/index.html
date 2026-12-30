@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>درع الثقة الصفرية السيادي | Sovereign Zero-Trust Control Plane</title>
+  <title>Sovereign Zero-Trust Control Plane — Admin Dashboard</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -23,10 +23,10 @@
       gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px;
     }
     h1 { margin: 0; font-size: 1.35rem; color: var(--accent); }
-    .controls { display: flex; gap: 8px; align-items: center; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     input {
       background: var(--card); border: 1px solid var(--border); color: var(--text);
-      padding: 8px 10px; border-radius: 6px; min-width: 220px;
+      padding: 8px 10px; border-radius: 6px; min-width: 210px;
     }
     button {
       background: var(--accent); color: #0b1120; border: none; padding: 8px 12px;
@@ -49,9 +49,9 @@
     .badge.danger { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
     .badge.warn { background: rgba(245, 158, 11, 0.2); color: var(--warn); }
     table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-    th, td { text-align: right; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 500; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; direction: ltr; display: inline-block; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; display: inline-block; }
     .empty { color: var(--muted); font-size: 0.85rem; padding: 8px 0; }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
     .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
@@ -59,142 +59,113 @@
     .kpi .val { font-size: 1.6rem; font-weight: 700; margin-top: 4px; color: var(--accent); }
     .modal-bg { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); align-items:center; justify-content:center; z-index:99; }
     .modal { background:#0f172a; border:1px solid var(--border); border-radius:12px; width:min(760px, 94vw); padding:18px; }
-    .terminal { background:#020617; color:#22c55e; font-family:ui-monospace,monospace; direction:ltr; padding:12px; border-radius:8px; height:260px; overflow:auto; white-space:pre-wrap; font-size:0.85rem; margin:12px 0; }
+    .terminal { background:#020617; color:#22c55e; font-family:ui-monospace,monospace; padding:12px; border-radius:8px; height:260px; overflow:auto; white-space:pre-wrap; font-size:0.85rem; margin:12px 0; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>درع الثقة الصفرية السيادي — لوحة التحكم (`Control Plane`)</h1>
+      <h1>Sovereign Zero-Trust Control Plane — Admin Dashboard (v1.4.0)</h1>
       <div id="statusBar" style="color: var(--muted); font-size: 0.85rem; margin-top: 4px;">
-        جاهز للاتصال المحلي (`On-Premise`)
+        Ready — On-Premise Control Plane (Sign in to manage assets)
       </div>
     </div>
     <div class="controls">
-      <input id="adminKey" type="password" value="" placeholder="أدخل مفتاح الإدارة (Admin Key)" />
-      <button onclick="adminLogin()">دخول آمن (`Cookie`)</button>
-      <button class="secondary" onclick="adminLogout()">خروج</button>
+      <input id="adminKey" type="password" value="" placeholder="Enter Admin API Key" />
+      <button onclick="adminLogin()">Sign In (Cookie)</button>
+      <button class="secondary" onclick="adminLogout()">Sign Out</button>
       <button class="ok" onclick="startPasskeyAuth()">Passkey / FIDO2</button>
-      <button class="secondary" onclick="exportSiem('json')">SIEM JSON</button>
-      <button class="secondary" onclick="exportSiem('syslog')">Syslog</button>
+      <button class="secondary" onclick="exportSiem('json')">Export SIEM JSON</button>
+      <button class="secondary" onclick="exportSiem('syslog')">Export Syslog</button>
     </div>
   </header>
 
   <section class="kpis">
-    <div class="kpi"><div class="label">الخدمات المحمية</div><div id="kpiServices" class="val">0</div></div>
-    <div class="kpi"><div class="label">الهويات المسجّلة</div><div id="kpiIdentities" class="val">0</div></div>
-    <div class="kpi"><div class="label">الجلسات النشطة</div><div id="kpiSessions" class="val" style="color:var(--ok)">0</div></div>
-    <div class="kpi"><div class="label">طلبات JIT معلّقة</div><div id="kpiJit" class="val" style="color:var(--warn)">0</div></div>
-    <div class="kpi"><div class="label">التنبيهات الأمنية</div><div id="kpiAlerts" class="val" style="color:var(--danger)">0</div></div>
+    <div class="kpi"><div class="label">Protected Services</div><div id="kpiServices" class="val">0</div></div>
+    <div class="kpi"><div class="label">Enrolled Identities</div><div id="kpiIdentities" class="val">0</div></div>
+    <div class="kpi"><div class="label">Active Sessions</div><div id="kpiSessions" class="val" style="color:var(--ok)">0</div></div>
+    <div class="kpi"><div class="label">Pending JIT Requests</div><div id="kpiJit" class="val" style="color:var(--warn)">0</div></div>
+    <div class="kpi"><div class="label">Security Alerts</div><div id="kpiAlerts" class="val" style="color:var(--danger)">0</div></div>
   </section>
 
   <div class="grid">
     <section class="card">
-      <h2>الأصول والخدمات المحمية <span id="svcCount" class="badge ok">0</span></h2>
-      <div id="servicesBox" class="empty">سجّل الدخول لعرض الأصول...</div>
+      <h2>Protected Assets &amp; Services <span id="svcCount" class="badge ok">0</span></h2>
+      <div id="servicesBox" class="empty">Sign in to view protected services...</div>
       <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
-        <input id="newSvcId" placeholder="ID (مثلاً: hr-legacy)" style="min-width: 110px; flex: 1;" />
+        <input id="newSvcId" placeholder="ID (e.g. hr-legacy)" style="min-width: 110px; flex: 1;" />
         <input id="newSvcPrefix" placeholder="/svc/hr" style="min-width: 100px; flex: 1;" />
         <input id="newSvcTarget" placeholder="http://127.0.0.1:9001" style="min-width: 140px; flex: 1;" />
-        <button class="ok" onclick="addService()">إضافة خدمة</button>
+        <button class="ok" onclick="addService()">Add Service</button>
       </div>
     </section>
 
     <section class="card">
-      <h2>الجلسات النشطة وزر القطع الفوري (`Kill Switch`) <span id="sesCount" class="badge ok">0</span></h2>
-      <div id="sessionsBox" class="empty">لا توجد جلسات.</div>
+      <h2>Active Sessions &amp; Manual Kill-Switch <span id="sesCount" class="badge ok">0</span></h2>
+      <div id="sessionsBox" class="empty">No active sessions.</div>
     </section>
 
     <section class="card">
-      <h2>طلبات الصلاحيات المؤقتة (`JIT Approvals`) <span id="jitCount" class="badge warn">0</span></h2>
-      <div id="jitBox" class="empty">لا توجد طلبات.</div>
+      <h2>Just-In-Time (JIT) Approvals <span id="jitCount" class="badge warn">0</span></h2>
+      <div id="jitBox" class="empty">No JIT requests.</div>
     </section>
 
     <section class="card">
-      <h2>التنبيهات الأمنية ودرجات المخاطر (`Alerts & Risk`) <span id="alertCount" class="badge danger">0</span></h2>
-      <div id="alertsBox" class="empty">لا توجد تنبيهات.</div>
+      <h2>Security Alerts &amp; Risk Scores <span id="alertCount" class="badge danger">0</span></h2>
+      <div id="alertsBox" class="empty">No security alerts.</div>
     </section>
 
     <section class="card">
-      <h2>إدارة الهويات والمفاتيح (`Identity Manager`) <span id="idCount" class="badge ok">0</span></h2>
-      <div id="identitiesBox" class="empty">سجّل الدخول لعرض الهويات...</div>
+      <h2>Identity Manager <span id="idCount" class="badge ok">0</span></h2>
+      <div id="identitiesBox" class="empty">Sign in to view enrolled identities...</div>
       <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
-        <input id="newId" placeholder="ID (مثلاً: op-02)" style="min-width: 100px; flex: 1;" />
-        <input id="newIdName" placeholder="الاسم" style="min-width: 100px; flex: 1;" />
-        <input id="newIdRole" placeholder="الدور (admin/operator/vendor)" style="min-width: 120px; flex: 1;" />
-        <button class="ok" onclick="enrollIdentity()">توليد هوية ومفتاح</button>
+        <input id="newId" placeholder="ID (e.g. op-02)" style="min-width: 100px; flex: 1;" />
+        <input id="newIdName" placeholder="Full Name" style="min-width: 100px; flex: 1;" />
+        <input id="newIdRole" placeholder="Role (admin/operator/vendor)" style="min-width: 120px; flex: 1;" />
+        <button class="ok" onclick="enrollIdentity()">Enroll &amp; Mint Key</button>
       </div>
     </section>
 
     <section class="card" style="grid-column: 1 / -1;">
-      <h2>تسجيلات جلسات SSH / قواعد البيانات (`Session Replay Player`) <span id="tcpCount" class="badge ok">0</span></h2>
-      <div id="tcpBox" class="empty">لا توجد جلسات TCP مسجّلة بعد.</div>
+      <h2>SSH / SQL Session Replay Player <span id="tcpCount" class="badge ok">0</span></h2>
+      <div id="tcpBox" class="empty">No recorded TCP/SSH/SQL sessions yet.</div>
     </section>
 
     <section class="card" style="grid-column: 1 / -1;">
       <h2>
-        سجل التدقيق المقاوم للتلاعب (`Tamper-Evident Audit Chain`)
-        <span id="auditIntegrity" class="badge ok">سليم</span>
+        Tamper-Evident Audit Chain (SHA-256)
+        <span id="auditIntegrity" class="badge ok">Valid</span>
       </h2>
-      <div id="auditBox" class="empty">جاري التحميل...</div>
+      <div id="auditBox" class="empty">Sign in to inspect audit logs...</div>
     </section>
   </div>
 
   <div id="replayModal" class="modal-bg">
     <div class="modal">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h2 style="margin:0; font-size:1.05rem;">مشغّل إعادة عرض الجلسة (`SSH / SQL Session Replay`)</h2>
-        <button class="danger" onclick="closeReplay()">إغلاق</button>
+        <h2 style="margin:0; font-size:1.05rem;">SSH / SQL Session Replay</h2>
+        <button class="danger" onclick="closeReplay()">Close</button>
       </div>
       <div id="replayMeta" style="color:var(--muted); font-size:0.8rem; margin-top:6px;"></div>
       <div id="replayTerminal" class="terminal"></div>
       <div style="display:flex; gap:8px;">
-        <button class="ok" onclick="startReplayPlayback()">تشغيل (`Play`)</button>
-        <button class="secondary" onclick="pauseReplayPlayback()">إيقاف مؤقت (`Pause`)</button>
+        <button class="ok" onclick="startReplayPlayback()">Play</button>
+        <button class="secondary" onclick="pauseReplayPlayback()">Pause</button>
       </div>
     </div>
   </div>
 
   <script>
     let csrfToken = '';
+    let cachedRecordings = [];
+    let replayLines = [];
+    let replayIdx = 0;
+    let replayTimer = null;
 
     function apiHeaders() {
       const h = { 'Content-Type': 'application/json' };
       if (csrfToken) h['X-CSRF-Token'] = csrfToken;
       return h;
-    }
-
-    async function adminLogin() {
-      const adminKey = document.getElementById('adminKey').value.trim();
-      if (!adminKey) return alert('أدخل مفتاح الإدارة أولاً');
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminKey }),
-      });
-      const data = await res.json();
-      if (!res.ok) return alert('فشل الدخول: ' + (data.error || res.status));
-      csrfToken = data.csrfToken;
-      document.getElementById('adminKey').value = '';
-      refreshAll();
-    }
-
-    async function adminLogout() {
-      await fetch('/api/admin/logout', { method: 'POST', headers: apiHeaders() });
-      csrfToken = '';
-      document.getElementById('statusBar').textContent = 'تم تسجيل الخروج بأمان.';
-    }
-
-    async function addService() {
-      const id = document.getElementById('newSvcId').value.trim();
-      const prefix = document.getElementById('newSvcPrefix').value.trim();
-      const target = document.getElementById('newSvcTarget').value.trim();
-      if (!id || !prefix || !target) return alert('أكمل الحقول الثلاثة');
-      await api('/api/services', { method: 'POST', body: JSON.stringify({ id, prefix, target, requireJit: true }) });
-      document.getElementById('newSvcId').value = '';
-      document.getElementById('newSvcPrefix').value = '';
-      document.getElementById('newSvcTarget').value = '';
-      refreshAll();
     }
 
     async function api(path, options = {}) {
@@ -203,12 +174,45 @@
       return res.json();
     }
 
+    async function adminLogin() {
+      const adminKey = document.getElementById('adminKey').value.trim();
+      if (!adminKey) return alert('Enter Admin API Key first');
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminKey }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert('Sign in failed: ' + (data.error || res.status));
+      csrfToken = data.csrfToken;
+      document.getElementById('adminKey').value = '';
+      refreshAll();
+    }
+
+    async function adminLogout() {
+      await fetch('/api/admin/logout', { method: 'POST', headers: apiHeaders() });
+      csrfToken = '';
+      document.getElementById('statusBar').textContent = 'Signed out cleanly.';
+    }
+
+    async function addService() {
+      const id = document.getElementById('newSvcId').value.trim();
+      const prefix = document.getElementById('newSvcPrefix').value.trim();
+      const target = document.getElementById('newSvcTarget').value.trim();
+      if (!id || !prefix || !target) return alert('Fill in ID, prefix, and target URL');
+      await api('/api/services', { method: 'POST', body: JSON.stringify({ id, prefix, target, requireJit: true }) });
+      document.getElementById('newSvcId').value = '';
+      document.getElementById('newSvcPrefix').value = '';
+      document.getElementById('newSvcTarget').value = '';
+      refreshAll();
+    }
+
     async function refreshAll() {
       try {
         const data = await api('/api/overview');
         document.getElementById('statusBar').innerHTML =
-          'CA Fingerprint: <span class="mono">' + data.caFingerprint + '</span> | سلاسل التدقيق: ' +
-          (data.auditIntegrity.valid ? 'سليمة (' + data.auditIntegrity.totalEntries + ' سجل)' : 'تم التلاعب!');
+          'CA Fingerprint: <span class="mono">' + data.caFingerprint + '</span> | Audit Chain: ' +
+          (data.auditIntegrity.valid ? 'VALID (' + data.auditIntegrity.totalEntries + ' entries)' : 'TAMPER DETECTED');
 
         document.getElementById('kpiServices').textContent = (data.services || []).length;
         document.getElementById('kpiIdentities').textContent = (data.identities || []).length;
@@ -225,7 +229,7 @@
         const auditData = await api('/api/audit');
         renderAudit(auditData);
       } catch (err) {
-        document.getElementById('statusBar').textContent = 'خطأ في الاتصال: ' + err.message;
+        document.getElementById('statusBar').textContent = 'Sign in required (' + err.message + ')';
       }
     }
 
@@ -233,16 +237,16 @@
       document.getElementById('svcCount').textContent = services.length;
       document.getElementById('servicesBox').innerHTML = `
         <table>
-          <thead><tr><th>الخدمة</th><th>المسار</th><th>الحالة</th><th>إجراء</th></tr></thead>
+          <thead><tr><th>Service</th><th>Route</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>
             ${services.map(s => `
               <tr>
                 <td>${s.name}<br><small style="color:var(--muted)">${s.tier} ${s.requireJit ? '• JIT' : ''}</small></td>
                 <td><span class="mono">${s.prefix}</span></td>
-                <td>${s.isolated ? '<span class="badge danger">معزولة</span>' : '<span class="badge ok">محمية</span>'}</td>
+                <td>${s.isolated ? '<span class="badge danger">Isolated</span>' : '<span class="badge ok">Protected</span>'}</td>
                 <td>
                   <button class="${s.isolated ? 'ok' : 'danger'}" onclick="toggleService('${s.id}', ${s.isolated})">
-                    ${s.isolated ? 'فك العزل' : 'عزل فوري'}
+                    ${s.isolated ? 'Restore' : 'Isolate'}
                   </button>
                 </td>
               </tr>
@@ -251,130 +255,24 @@
         </table>`;
     }
 
-    function renderSessions(sessions) {
-      document.getElementById('sesCount').textContent = sessions.filter(s => s.status === 'active').length;
-      if (!sessions.length) {
-        document.getElementById('sessionsBox').innerHTML = '<div class="empty">لا توجد جلسات حالياً.</div>';
-        return;
-      }
-      document.getElementById('sessionsBox').innerHTML = `
-        <table>
-          <thead><tr><th>الهوية</th><th>الدور</th><th>الحالة</th><th>إجراء</th></tr></thead>
-          <tbody>
-            ${sessions.map(s => `
-              <tr>
-                <td><span class="mono">${s.identityId}</span><br><small class="mono" style="color:var(--muted)">${s.sessionId}</small></td>
-                <td>${s.role}</td>
-                <td><span class="badge ${s.status === 'active' ? 'ok' : 'danger'}">${s.status}</span></td>
-                <td>
-                  ${s.status === 'active'
-                    ? `<button class="danger" onclick="killSession('${s.sessionId}')">قطع فوري</button>`
-                    : '—'}
-                </td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>`;
-    }
-
-    function renderJit(reqs) {
-      document.getElementById('jitCount').textContent = reqs.filter(r => r.status === 'pending').length;
-      if (!reqs.length) {
-        document.getElementById('jitBox').innerHTML = '<div class="empty">لا توجد طلبات JIT.</div>';
-        return;
-      }
-      document.getElementById('jitBox').innerHTML = `
-        <table>
-          <thead><tr><th>المستخدم</th><th>الخدمة</th><th>الحالة</th><th>قرار</th></tr></thead>
-          <tbody>
-            ${reqs.map(r => `
-              <tr>
-                <td><span class="mono">${r.identityId}</span></td>
-                <td><span class="mono">${r.serviceId}</span> (${r.durationMinutes}m)</td>
-                <td><span class="badge ${r.status === 'approved' ? 'ok' : r.status === 'pending' ? 'warn' : 'danger'}">${r.status}</span></td>
-                <td>
-                  ${r.status === 'pending'
-                    ? `<button class="ok" onclick="decideJit('${r.id}', true)">موافقة</button>
-                       <button class="danger" onclick="decideJit('${r.id}', false)">رفض</button>`
-                    : '—'}
-                </td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>`;
-    }
-
-    function renderAlerts(alerts) {
-      document.getElementById('alertCount').textContent = alerts.length;
-      if (!alerts.length) {
-        document.getElementById('alertsBox').innerHTML = '<div class="empty">لا توجد تنبيهات أمنية.</div>';
-        return;
-      }
-      document.getElementById('alertsBox').innerHTML = `
-        <table>
-          <thead><tr><th>الإشارة</th><th>الهوية</th><th>الخطورة</th><th>احتواء ذاتي</th></tr></thead>
-          <tbody>
-            ${alerts.slice(0, 12).map(a => `
-              <tr>
-                <td><span class="mono">${a.signalType}</span></td>
-                <td><span class="mono">${a.identityId || '-'}</span></td>
-                <td><span class="badge ${a.riskScore >= 70 ? 'danger' : 'warn'}">${a.riskScore}/100</span></td>
-                <td>${a.autoContained ? '<span class="badge danger">تم العزل</span>' : 'رصد'}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>`;
-    }
-
-    function renderAudit(auditData) {
-      const badge = document.getElementById('auditIntegrity');
-      badge.textContent = auditData.integrity.valid ? 'سلسلة سليمة ✓' : 'تلاعب مكتشف ✗';
-      badge.className = 'badge ' + (auditData.integrity.valid ? 'ok' : 'danger');
-      const entries = auditData.entries || [];
-      if (!entries.length) {
-        document.getElementById('auditBox').innerHTML = '<div class="empty">لا توجد سجلات بعد.</div>';
-        return;
-      }
-      document.getElementById('auditBox').innerHTML = `
-        <table>
-          <thead><tr><th>#</th><th>الحدث</th><th>الهوية</th><th>النتيجة</th><th>التوقيع (`Hash`)</th></tr></thead>
-          <tbody>
-            ${entries.slice(0, 15).map(e => `
-              <tr>
-                <td>${e.seq}</td>
-                <td><span class="mono">${e.eventType}</span></td>
-                <td><span class="mono">${e.identityId || '-'}</span></td>
-                <td><span class="mono">${e.outcome}</span></td>
-                <td><span class="mono" style="color:var(--muted)">${e.hash.slice(0, 16)}…</span></td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>`;
-    }
-
-    let cachedRecordings = [];
-    let replayLines = [];
-    let replayIdx = 0;
-    let replayTimer = null;
-
     function renderIdentities(ids) {
       document.getElementById('idCount').textContent = ids.length;
       if (!ids.length) {
-        document.getElementById('identitiesBox').innerHTML = '<div class="empty">لا توجد هويات.</div>';
+        document.getElementById('identitiesBox').innerHTML = '<div class="empty">No identities enrolled.</div>';
         return;
       }
       document.getElementById('identitiesBox').innerHTML = `
         <table>
-          <thead><tr><th>المعرف</th><th>الدور</th><th>الحالة</th><th>إجراء</th></tr></thead>
+          <thead><tr><th>Identity</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>
             ${ids.map(i => `
               <tr>
                 <td><span class="mono">${i.id}</span><br><small style="color:var(--muted)">${i.name}</small></td>
                 <td>${i.role}</td>
-                <td>${i.frozen ? '<span class="badge danger">مجمّد</span>' : '<span class="badge ok">نشط</span>'}</td>
+                <td>${i.frozen ? '<span class="badge danger">Frozen</span>' : '<span class="badge ok">Active</span>'}</td>
                 <td>
                   <button class="${i.frozen ? 'ok' : 'danger'}" onclick="toggleFreezeIdentity('${i.id}', ${i.frozen})">
-                    ${i.frozen ? 'فك التجميد' : 'تجميد فوري'}
+                    ${i.frozen ? 'Unfreeze' : 'Freeze'}
                   </button>
                 </td>
               </tr>
@@ -387,7 +285,7 @@
       const id = document.getElementById('newId').value.trim();
       const name = document.getElementById('newIdName').value.trim() || id;
       const role = document.getElementById('newIdRole').value.trim() || 'operator';
-      if (!id) return alert('أدخل معرف الهوية');
+      if (!id) return alert('Enter an identity ID');
       const res = await api('/api/identities', { method: 'POST', body: JSON.stringify({ id, name, role }) });
       if (res.generatedPrivateKeyPem) {
         const blob = new Blob([res.generatedPrivateKeyPem], { type: 'application/x-pem-file' });
@@ -410,16 +308,91 @@
       refreshAll();
     }
 
+    function renderSessions(sessions) {
+      document.getElementById('sesCount').textContent = sessions.filter(s => s.status === 'active').length;
+      if (!sessions.length) {
+        document.getElementById('sessionsBox').innerHTML = '<div class="empty">No active sessions.</div>';
+        return;
+      }
+      document.getElementById('sessionsBox').innerHTML = `
+        <table>
+          <thead><tr><th>Identity</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            ${sessions.map(s => `
+              <tr>
+                <td><span class="mono">${s.identityId}</span><br><small class="mono" style="color:var(--muted)">${s.sessionId}</small></td>
+                <td>${s.role}</td>
+                <td><span class="badge ${s.status === 'active' ? 'ok' : 'danger'}">${s.status}</span></td>
+                <td>
+                  ${s.status === 'active'
+                    ? `<button class="danger" onclick="killSession('${s.sessionId}')">Kill</button>`
+                    : '—'}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function renderJit(reqs) {
+      document.getElementById('jitCount').textContent = reqs.filter(r => r.status === 'pending').length;
+      if (!reqs.length) {
+        document.getElementById('jitBox').innerHTML = '<div class="empty">No JIT requests.</div>';
+        return;
+      }
+      document.getElementById('jitBox').innerHTML = `
+        <table>
+          <thead><tr><th>Identity</th><th>Service</th><th>Status</th><th>Decision</th></tr></thead>
+          <tbody>
+            ${reqs.map(r => `
+              <tr>
+                <td><span class="mono">${r.identityId}</span></td>
+                <td><span class="mono">${r.serviceId}</span> (${r.durationMinutes}m)</td>
+                <td><span class="badge ${r.status === 'approved' ? 'ok' : r.status === 'pending' ? 'warn' : 'danger'}">${r.status}</span></td>
+                <td>
+                  ${r.status === 'pending'
+                    ? `<button class="ok" onclick="decideJit('${r.id}', true)">Approve</button>
+                       <button class="danger" onclick="decideJit('${r.id}', false)">Deny</button>`
+                    : '—'}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function renderAlerts(alerts) {
+      document.getElementById('alertCount').textContent = alerts.length;
+      if (!alerts.length) {
+        document.getElementById('alertsBox').innerHTML = '<div class="empty">No security alerts.</div>';
+        return;
+      }
+      document.getElementById('alertsBox').innerHTML = `
+        <table>
+          <thead><tr><th>Signal</th><th>Identity</th><th>Risk</th><th>Containment</th></tr></thead>
+          <tbody>
+            ${alerts.slice(0, 12).map(a => `
+              <tr>
+                <td><span class="mono">${a.signalType}</span></td>
+                <td><span class="mono">${a.identityId || '-'}</span></td>
+                <td><span class="badge ${a.riskScore >= 70 ? 'danger' : 'warn'}">${a.riskScore}/100</span></td>
+                <td>${a.autoContained ? '<span class="badge danger">Contained</span>' : 'Observed'}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
     function renderTcpRecordings(recs) {
       cachedRecordings = recs;
       document.getElementById('tcpCount').textContent = recs.length;
       if (!recs.length) {
-        document.getElementById('tcpBox').innerHTML = '<div class="empty">لا توجد جلسات TCP/SSH مسجّلة بعد.</div>';
+        document.getElementById('tcpBox').innerHTML = '<div class="empty">No recorded TCP/SSH/SQL sessions yet.</div>';
         return;
       }
       document.getElementById('tcpBox').innerHTML = `
         <table>
-          <thead><tr><th>المعرف</th><th>البروتوكول</th><th>الهوية</th><th>الحجم</th><th>إعادة العرض</th></tr></thead>
+          <thead><tr><th>ID</th><th>Protocol</th><th>Identity</th><th>Traffic</th><th>Replay</th></tr></thead>
           <tbody>
             ${recs.slice(0, 10).map((r, idx) => `
               <tr>
@@ -427,7 +400,7 @@
                 <td><span class="badge ok">${r.protocol}</span></td>
                 <td><span class="mono">${r.identityId}</span></td>
                 <td><span class="mono">${r.bytesIn}B / ${r.bytesOut}B</span></td>
-                <td><button class="secondary" onclick="openReplay(${idx})">إعادة عرض</button></td>
+                <td><button class="secondary" onclick="openReplay(${idx})">Replay</button></td>
               </tr>
             `).join('')}
           </tbody>
@@ -465,6 +438,32 @@
       document.getElementById('replayModal').style.display = 'none';
     }
 
+    function renderAudit(auditData) {
+      const badge = document.getElementById('auditIntegrity');
+      badge.textContent = auditData.integrity.valid ? 'Chain Valid ✓' : 'Tamper Detected ✗';
+      badge.className = 'badge ' + (auditData.integrity.valid ? 'ok' : 'danger');
+      const entries = auditData.entries || [];
+      if (!entries.length) {
+        document.getElementById('auditBox').innerHTML = '<div class="empty">No audit entries yet.</div>';
+        return;
+      }
+      document.getElementById('auditBox').innerHTML = `
+        <table>
+          <thead><tr><th>#</th><th>Event</th><th>Identity</th><th>Outcome</th><th>SHA-256</th></tr></thead>
+          <tbody>
+            ${entries.slice(0, 15).map(e => `
+              <tr>
+                <td>${e.seq}</td>
+                <td><span class="mono">${e.eventType}</span></td>
+                <td><span class="mono">${e.identityId || '-'}</span></td>
+                <td><span class="mono">${e.outcome}</span></td>
+                <td><span class="mono" style="color:var(--muted)">${e.hash.slice(0, 16)}…</span></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+    }
+
     async function startPasskeyAuth() {
       try {
         const optRes = await fetch('/auth/webauthn/options', {
@@ -475,7 +474,7 @@
         const opts = await optRes.json();
         if (!opts.ok) throw new Error(opts.error || 'Challenge failed');
         if (!window.PublicKeyCredential || !navigator.credentials) {
-          alert('تحدي FIDO2 جاهز (' + opts.challenge.slice(0, 12) + '...) لكن المتصفح لا يدعم WebAuthn في هذا السياق (استخدم HTTPS).');
+          alert('FIDO2 challenge issued (' + opts.challenge.slice(0, 12) + '...), but WebAuthn requires HTTPS.');
           return;
         }
         const challengeBytes = Uint8Array.from(atob(opts.challenge.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));

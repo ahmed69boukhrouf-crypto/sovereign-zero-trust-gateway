@@ -1,7 +1,7 @@
-# Sovereign Zero-Trust Gateway — Global Certification Readiness Report (`v1.2`)
+# Sovereign Zero-Trust Gateway — Global Certification Readiness Report (`v1.4.0`)
 
-**Generated:** 2026-12-30  
-**Scope:** Node.js Sovereign Control Plane + Go High-Speed Data Plane (`sovereign-dataplane.exe`) + Real SSH-2.0 Bastion + Multi-Node HA (`PostgreSQL` / `Redis RESP`)
+**Generated:** 2026-12-31  
+**Scope:** Node.js Sovereign Control Plane + Go High-Speed Data Plane (`sovereign-dataplane.exe`) + Real SSH-2.0 Bastion + TLS SQL / MongoDB / Kubernetes Guards + `ztctl` CLI + Isolated Management Plane + Multi-Node HA (`PostgreSQL` / `Redis RESP`)
 
 ---
 
@@ -16,7 +16,9 @@
 | **Go Native Fuzzing** | `go test -fuzz` (3 adversarial targets) | **142,231 executions** / 0 panics / 0 bypasses | **PASS (100%)** |
 | **Static Analysis & SCA** | `go vet ./...` + `npm audit` | 0 warnings / **0 vulnerabilities** | **PASS (100%)** |
 | **Supply-Chain SBOM** | CycloneDX 1.5 (`reports/sbom.cyclonedx.json`) | 14 components inventoried | **GENERATED** |
-| **Integration Test Suite** | `node --test` (3 suites) + `go test ./...` | All suites passed | **PASS (100%)** |
+| **10-Vector Live Adversarial Gauntlet** | `npm run test:gauntlet` (live daily on GitHub Actions) | **10 / 10 attack vectors blocked** (`< 3ms` Kill-Switch) | **PASS (100%)** |
+| **Sustained Soak & Memory-Leak Test** | `npm run perf:soak` (continuous load) | **1,500 / 1,500 OK** (`438.4 req/s`, bounded heap) | **PASS (100%)** |
+| **Integration Test Suite** | `node --test` (5 suites) + `go test ./...` | All 5 Node suites + Go tests passed | **PASS (100%)** |
 
 ---
 

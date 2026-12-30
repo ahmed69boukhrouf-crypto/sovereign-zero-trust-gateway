@@ -1,14 +1,14 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:9eb913d0-9f2f-4c80-b966-ae5eceb3b0ac",
+  "serialNumber": "urn:uuid:20007bd5-37c4-46b9-879a-631152ae4d13",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-30T15:07:55.697Z",
+    "timestamp": "2026-12-30T23:08:46.957Z",
     "component": {
       "type": "application",
       "name": "sovereign-zero-trust-gateway",
-      "version": "1.0.0",
+      "version": "1.4.0",
       "description": "Sovereign On-Premise Zero-Trust & Auto Kill-Switch Control Plane"
     }
   },
