@@ -54,3 +54,17 @@ npm start
 # 4. Build Air-Gapped Offline Bundle (dist/sovereign-zt-offline-bundle)
 npm run package:offline
 ```
+
+---
+
+## Editions, Enterprise Support & Channel Partners
+
+| Edition | Target | Included |
+|---|---|---|
+| **Community (`MIT` — Free)** | Labs, SMEs, Developers | Full Open-Source Control Plane, Go Data Plane, SSH-2.0 Bastion, TLS SQL Guard, K8s Guard, Air-Gapped Offline Bundle |
+| **Enterprise Sovereign (`Annual License`)** | Banks, Government, Mid/Large Enterprises | Multi-Node HA Deployment (`PostgreSQL`/`Redis`/`K8s Helm`), Custom `AD/SAML/HSM` Integration, `SLA` Support, & Dedicated Onboarding |
+| **Channel Partner / Reseller** | Cybersecurity & IT Integrators | White-label / co-branded deployment for client portfolios (`25%–30%` partner margin) + RFP Technical Support |
+
+**Contact for Free 14-Day Zero-Risk Pilot, Enterprise Licensing, or Reseller Partnership:**  
+`ahmed69boukhrouf@gmail.com` • Live Simulator: https://ahmed69boukhrouf-crypto.github.io/sovereign-zero-trust-gateway/
+
