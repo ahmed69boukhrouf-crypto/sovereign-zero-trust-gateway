@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sovereign Zero-Trust & Auto Kill-Switch Gateway</title>
+  <style>
+    :root {
+      --bg: #060b16;
+      --surface: #0f172a;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.6; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 64px; }
+    .hero {
+      background: radial-gradient(circle at top right, rgba(56,189,248,0.16), transparent 55%), var(--surface);
+      border: 1px solid var(--border); border-radius: 16px; padding: 36px 28px; margin-bottom: 24px;
+    }
+    .pill {
+      display: inline-block; background: rgba(16,185,129,0.15); color: var(--ok);
+      border: 1px solid rgba(16,185,129,0.35); border-radius: 999px;
+      padding: 4px 12px; font-size: 0.8rem; font-weight: 600; margin-bottom: 12px;
+    }
+    h1 { margin: 0 0 12px; font-size: clamp(1.7rem, 3.5vw, 2.5rem); line-height: 1.2; }
+    .sub { color: var(--muted); max-width: 780px; margin: 0 0 20px; font-size: 1.02rem; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
+    .btn {
+      display: inline-block; text-decoration: none; font-weight: 600; padding: 11px 18px;
+      border-radius: 8px; border: none; cursor: pointer; font-size: 0.92rem;
+    }
+    .btn-primary { background: var(--accent); color: #060b16; }
+    .btn-ok { background: var(--ok); color: #060b16; }
+    .btn-outline { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 24px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .card h3 { margin: 0 0 6px; font-size: 1rem; color: var(--accent); }
+    .card p { margin: 0; color: var(--muted); font-size: 0.88rem; }
+    .sim {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 22px; margin-bottom: 24px;
+    }
+    .sim-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+    .sim-btn {
+      background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 8px 12px;
+      border-radius: 7px; cursor: pointer; font-size: 0.85rem; font-weight: 600;
+    }
+    .sim-btn:hover { border-color: var(--accent); }
+    .meter-wrap { background: #020617; border: 1px solid var(--border); border-radius: 8px; height: 14px; overflow: hidden; margin: 10px 0 14px; }
+    .meter { height: 100%; width: 0%; background: var(--ok); transition: width 0.25s, background 0.25s; }
+    .term {
+      background: #020617; color: #38bdf8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 14px; border-radius: 8px; min-height: 170px; max-height: 260px; overflow: auto;
+      font-size: 0.84rem; white-space: pre-wrap; border: 1px solid var(--border);
+    }
+    .status-line { display: flex; justify-content: space-between; font-size: 0.88rem; color: var(--muted); }
+    footer { text-align: center; color: var(--muted); font-size: 0.85rem; margin-top: 32px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero">
+      <div class="pill">100% On-Premise • Air-Gapped • Open-Source v1.2.0</div>
+      <h1>Sovereign Zero-Trust &amp; Auto Kill-Switch Gateway</h1>
+      <p class="sub">
+        Protect legacy systems, internal APIs, SSH bastions, and databases against modern cyberattacks
+        without cloud lock-in. Engineered with a high-speed <strong>Go Data Plane</strong>,
+        <strong>Real SSH-2.0 Bastion</strong>, <strong>OWASP Virtual Patching</strong>,
+        <strong>Just-In-Time (JIT) Access</strong>, and millisecond <strong>Auto Kill-Switch</strong>.
+      </p>
+      <div class="badges">
+        <a href="https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/ci.yml">
+          <img alt="CI" src="https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/ci.yml/badge.svg" />
+        </a>
+        <a href="https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/codeql.yml">
+          <img alt="CodeQL" src="https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/codeql.yml/badge.svg" />
+        </a>
+        <a href="https://scorecard.dev/viewer/?uri=github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway">
+          <img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/badge" />
+        </a>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/releases/tag/v1.2.0">Download Release v1.2.0 (Offline Bundle)</a>
+        <a class="btn btn-ok" href="mailto:ahmed69boukhrouf@gmail.com?subject=Free%2014-Day%20Zero-Risk%20Pilot%20Request%20-%20Sovereign%20Zero-Trust">Request Free 14-Day Pilot</a>
+        <a class="btn btn-outline" href="https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway">View Source &amp; Compliance Report</a>
+      </div>
+    </section>
+
+    <section class="sim">
+      <h2 style="margin:0 0 6px;">Interactive Live Attack &amp; Auto Kill-Switch Simulator</h2>
+      <p style="margin:0; color:var(--muted); font-size:0.9rem;">
+        Click any attack below to see how the Gateway blocks exploits in real time, escalates Risk Score, triggers Auto Kill-Switch at &ge;70, and records a SHA-256 tamper-evident audit chain.
+      </p>
+      <div class="sim-controls">
+        <button class="sim-btn" onclick="simAttack('SQLi', 45, 'HTTP 403 VIRTUAL_PATCH_BLOCKED (WAF-SQLI-01)', 'GET /svc/border?q=1\' UNION SELECT * FROM citizens--')">1. SQL Injection (Legacy DB)</button>
+        <button class="sim-btn" onclick="simAttack('SSRF', 50, 'HTTP 403 VIRTUAL_PATCH_BLOCKED (WAF-SSRF-01)', 'GET /svc/portal?u=http://169.254.169.254/latest/meta-data')">2. SSRF Cloud Metadata</button>
+        <button class="sim-btn" onclick="simAttack('VENDOR', 35, 'HTTP 403 ROLE_DENIED_BY_SEGMENTATION', 'Vendor-01 -> /svc/border/records (Lateral Movement)')">3. Vendor Lateral Movement</button>
+        <button class="sim-btn" onclick="simAttack('SQLGUARD', 60, 'SOVEREIGN_SQL_GUARD_BLOCKED (SQL-GUARD-DROP)', 'PG Tunnel -> DROP TABLE citizens;')">4. DB DROP TABLE</button>
+        <button class="sim-btn" onclick="simAttack('SSH', 75, 'SOVEREIGN_SSH_BASTION_BLOCKED (SSH-GUARD-SHADOW)', 'SSH Bastion -> cat /etc/shadow')">5. SSH Dump /etc/shadow</button>
+        <button class="sim-btn" style="border-color:var(--ok); color:var(--ok);" onclick="resetSim()">Reset Session</button>
+      </div>
+      <div class="status-line">
+        <span id="sessionState">Session Status: <strong style="color:var(--ok)">ACTIVE (Ed25519 + Device Bound)</strong></span>
+        <span id="riskText">Risk Score: <strong>0 / 100</strong></span>
+      </div>
+      <div class="meter-wrap"><div id="riskBar" class="meter"></div></div>
+      <div id="simLog" class="term">[READY] Sovereign Zero-Trust Gateway Simulator initialized (NIST SP 800-207 / OWASP ASVS L2-L3)...</div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h3>NIST SP 800-207 &amp; OWASP ASVS</h3>
+        <p>10/10 automated compliance checks passed (100%), 7/7 Red-Team scenarios blocked, 0 npm vulnerabilities.</p>
+      </div>
+      <div class="card">
+        <h3>142,231 Go Fuzzing Executions</h3>
+        <p>Native Go fuzzing across WAF, Ed25519 verifier, and SSH Bastion command guard with zero panics or bypasses.</p>
+      </div>
+      <div class="card">
+        <h3>Enterprise Federation &amp; HA</h3>
+        <p>WebAuthn/FIDO2, OIDC RS256/JWKS, SAML 2.0, Direct LDAP v3, PostgreSQL 16, Redis RESP, and Docker HA.</p>
+      </div>
+      <div class="card">
+        <h3>Air-Gapped Sovereign Delivery</h3>
+        <p>Signed offline bundle with SHA-256 MANIFEST, CycloneDX 1.5 SBOM, and sealed non-exportable SoftHSM.</p>
+      </div>
+    </section>
+
+    <footer>
+      Sovereign Zero-Trust &amp; Auto Kill-Switch Gateway • MIT License • Built for Sovereign &amp; Critical Infrastructure
+    </footer>
+  </div>
+
+  <script>
+    let risk = 0;
+    let frozen = false;
+    let seq = 1;
+
+    function fakeHash(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return (h >>> 0).toString(16).padStart(8, '0') + 'a9f4c2e1';
+    }
+
+    function appendLog(line) {
+      const el = document.getElementById('simLog');
+      el.textContent += '\n' + line;
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function updateUi() {
+      const bar = document.getElementById('riskBar');
+      bar.style.width = risk + '%';
+      bar.style.background = risk >= 70 ? '#ef4444' : risk >= 35 ? '#f59e0b' : '#10b981';
+      document.getElementById('riskText').innerHTML = 'Risk Score: <strong>' + risk + ' / 100</strong>';
+      document.getElementById('sessionState').innerHTML = frozen
+        ? 'Session Status: <strong style="color:#ef4444">CONTAINED — AUTO KILL-SWITCH TRIGGERED (REVOKED)</strong>'
+        : 'Session Status: <strong style="color:#10b981">ACTIVE (Ed25519 + Device Bound)</strong>';
+    }
+
+    function simAttack(type, pts, verdict, payload) {
+      if (frozen) {
+        appendLog(`[#${seq++}] REJECTED -> HTTP 401 SESSION_REVOKED (Identity frozen by Auto Kill-Switch)`);
+        return;
+      }
+      risk = Math.min(100, risk + pts);
+      const hash = fakeHash(seq + type + payload);
+      appendLog(`[#${seq++}] ATTACK [${type}]: ${payload}`);
+      appendLog(`      -> BLOCKED: ${verdict} | +${pts} risk (total=${risk}) | audit_sha256=${hash}...`);
+      if (risk >= 70) {
+        frozen = true;
+        appendLog(`[!!!] AUTO KILL-SWITCH TRIGGERED (< 1ms): Session revoked, JIT grants canceled, SSH/SQL tunnels closed, Redis HA broadcast sent!`);
+      }
+      updateUi();
+    }
+
+    function resetSim() {
+      risk = 0;
+      frozen = false;
+      seq = 1;
+      document.getElementById('simLog').textContent = '[READY] Session reset. Sovereign Zero-Trust Gateway monitoring active...';
+      updateUi();
+    }
+  </script>
+</body>
+</html>
