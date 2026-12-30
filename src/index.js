@@ -42,5 +42,16 @@ gateway.server.listen(DEFAULT_CONFIG.gatewayPort, DEFAULT_CONFIG.gatewayHost, ()
   console.log(
     `[Sovereign Zero-Trust Gateway] Listening on ${proto}://${DEFAULT_CONFIG.gatewayHost}:${DEFAULT_CONFIG.gatewayPort}`
   );
-  console.log(`[Admin Dashboard] ${proto}://${DEFAULT_CONFIG.gatewayHost}:${DEFAULT_CONFIG.gatewayPort}/dashboard`);
+  if (!gateway.adminServer) {
+    console.log(`[Admin Dashboard] ${proto}://${DEFAULT_CONFIG.gatewayHost}:${DEFAULT_CONFIG.gatewayPort}/dashboard`);
+  }
 });
+
+if (gateway.adminServer && process.env.ZT_ADMIN_PORT) {
+  const adminHost = process.env.ZT_ADMIN_HOST || '127.0.0.1';
+  const adminPort = Number(process.env.ZT_ADMIN_PORT);
+  gateway.adminServer.listen(adminPort, adminHost, () => {
+    const proto = useTls ? 'https' : 'http';
+    console.log(`[Isolated Management Plane] Listening strictly on ${proto}://${adminHost}:${adminPort}/dashboard`);
+  });
+}

@@ -38,4 +38,13 @@ if (cluster.isPrimary) {
       `[Worker ${process.pid}] Sovereign Zero-Trust Gateway on ${proto}://${DEFAULT_CONFIG.gatewayHost}:${DEFAULT_CONFIG.gatewayPort}`
     );
   });
+
+  if (gw.adminServer && process.env.ZT_ADMIN_PORT) {
+    const adminHost = process.env.ZT_ADMIN_HOST || '127.0.0.1';
+    const adminPort = Number(process.env.ZT_ADMIN_PORT);
+    gw.adminServer.listen(adminPort, adminHost, () => {
+      const proto = useTls ? 'https' : 'http';
+      console.log(`[Worker ${process.pid}] Isolated Management Plane on ${proto}://${adminHost}:${adminPort}/dashboard`);
+    });
+  }
 }
