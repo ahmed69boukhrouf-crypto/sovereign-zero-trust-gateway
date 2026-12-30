@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sovereign Zero-Trust Gateway — Executive Pitch Deck (v1.4.1)</title>
+  <style>
+    :root {
+      --bg: #060b16;
+      --surface: #0f172a;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #10b981;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 12px 24px; background: rgba(6, 11, 22, 0.92); border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+    }
+    .topbar .brand { font-weight: 700; color: var(--accent); font-size: 0.95rem; }
+    .topbar .nav { display: flex; gap: 8px; align-items: center; }
+    button, a.btn {
+      background: #1e293b; color: var(--text); border: 1px solid #334155;
+      padding: 7px 12px; border-radius: 6px; font-size: 0.85rem; font-weight: 600;
+      cursor: pointer; text-decoration: none;
+    }
+    button.primary, a.primary { background: var(--accent); color: #060b16; border-color: var(--accent); }
+    .deck { padding: 76px 24px 40px; max-width: 1080px; margin: 0 auto; }
+    .slide {
+      display: none; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 44px 48px; min-height: 540px;
+      flex-direction: column; justify-content: space-between;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    .slide.active { display: flex; }
+    .kicker { color: var(--ok); font-size: 0.82rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 10px; }
+    h1 { margin: 0 0 14px; font-size: 2.4rem; line-height: 1.15; }
+    h2 { margin: 0 0 18px; font-size: 1.8rem; color: var(--accent); }
+    p.lead { color: var(--muted); font-size: 1.08rem; max-width: 780px; line-height: 1.6; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 18px; }
+    .box { background: #09101f; border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+    .box h3 { margin: 0 0 8px; font-size: 1rem; color: var(--accent); }
+    .box p, .box li { margin: 0; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
+    .arch {
+      background: #020617; border: 1px solid var(--border); border-radius: 10px;
+      padding: 18px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--ok); font-size: 0.9rem; line-height: 1.6; margin: 16px 0;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 12px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); }
+    .ok { color: var(--ok); font-weight: 700; }
+    .footer-row { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 0.8rem; margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--border); }
+    @media print {
+      body { background: #fff; color: #0f172a; }
+      .topbar { display: none; }
+      .deck { padding: 0; max-width: none; }
+      .slide {
+        display: flex !important; page-break-after: always; border: 1px solid #cbd5e1;
+        background: #fff; color: #0f172a; box-shadow: none; min-height: 92vh; border-radius: 0;
+      }
+      .box, .arch { background: #f8fafc; color: #0f172a; border-color: #cbd5e1; }
+      h2, .box h3 { color: #0369a1; }
+      p.lead, .box p, th, .footer-row { color: #334155; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">Sovereign Zero-Trust Gateway — Executive Deck (v1.4.1)</div>
+    <div class="nav">
+      <button onclick="prevSlide()">← Prev</button>
+      <span id="counter" style="color:var(--muted); font-size:0.85rem; min-width:54px; text-align:center;">1 / 8</span>
+      <button onclick="nextSlide()">Next →</button>
+      <button class="primary" onclick="window.print()">Print / Save PDF</button>
+      <a class="btn" href="./">Live Simulator</a>
+    </div>
+  </div>
+
+  <main class="deck">
+    <!-- Slide 1 -->
+    <section class="slide active">
+      <div>
+        <div class="kicker">Executive Presentation • v1.4.1 • 100% On-Premise</div>
+        <h1>Sovereign Zero-Trust &amp; Auto Kill-Switch Gateway</h1>
+        <p class="lead">
+          A unified, air-gapped Zero-Trust control plane and high-speed Go data plane engineered to protect
+          government infrastructure, financial institutions, legacy applications, and external vendor access —
+          with zero foreign cloud dependency.
+        </p>
+        <div class="grid">
+          <div class="box"><h3>100% Sovereign</h3><p>Runs fully on-premise or air-gapped. Keys, sessions, and audit logs never leave your servers.</p></div>
+          <div class="box"><h3>Unified Defense</h3><p>Replaces 4 separate tools: ZTNA Proxy + OWASP WAF + SSH/SQL/K8s Bastion + Auto Kill-Switch.</p></div>
+          <div class="box"><h3>Verified Publicly</h3><p>10/10 Live Adversarial Gauntlet, 142,231 Go Fuzzing tests, CodeQL v4, OpenSSF Scorecard.</p></div>
+        </div>
+      </div>
+      <div class="footer-row"><span>Sovereign Zero-Trust Gateway</span><span>Slide 1 / 8</span></div>
+    </section>
+
+    <!-- Slide 2 -->
+    <section class="slide">
+      <div>
+        <div class="kicker">The Market Problem</div>
+        <h2>Why Critical Infrastructure Still Gets Breached</h2>
+        <div class="grid">
+          <div class="box"><h3>1. Unpatched Legacy Systems</h3><p>Border, civil, ERP, and banking databases cannot be taken offline frequently and remain exposed to N-day/Zero-day exploits.</p></div>
+          <div class="box"><h3>2. Vendor &amp; Supply-Chain Risk</h3><p>External contractors hold broad VPN/SSH access; one compromised vendor enables instant lateral movement.</p></div>
+          <div class="box"><h3>3. Exposed Gateway Admin Planes</h3><p>Major VPN appliances (Ivanti, PAN-OS, Fortinet) suffer recurring critical CVEs due to internet-facing admin interfaces.</p></div>
+          <div class="box"><h3>4. Foreign Cloud Lock-In</h3><p>SaaS Zero-Trust vendors route sensitive traffic through foreign clouds, violating CNDP (Loi 09-08), DGSSI, and NIS2 sovereignty rules.</p></div>
+        </div>
+      </div>
+      <div class="footer-row"><span>Problem Statement</span><span>Slide 2 / 8</span></div>
+    </section>
+
+    <!-- Slide 3 -->
+    <section class="slide">
+      <div>
+        <div class="kicker">Architecture</div>
+        <h2>Hybrid Go Data Plane + Sovereign Control Plane</h2>
+        <div class="arch">
+User / Contractor / API Client
+   └──► [Go High-Speed Data Plane] (L7 Auto IP-Ban + Sub-ms WAF + Real SSH-2.0 Bastion)
+           └──► [Sovereign Control Plane] (FIDO2 / OIDC / SAML / LDAP + JIT + UEBA + Auto Kill-Switch)
+                   ├──► Hidden Legacy Web/API Services (127.0.0.1 / Private VLAN)
+                   ├──► Encrypted TLS PostgreSQL / MySQL &amp; MongoDB (SQL/NoSQL Guard)
+                   └──► Kubernetes API (K8s Guard) &amp; Isolated Windows RDP (Guacamole)
+
+[Isolated Management Plane :9443] ──► Admin Dashboard + Session Replay + SHA-256 Audit + SIEM
+        </div>
+        <p class="lead">Deploys in under 15 minutes via signed Air-Gapped Bundle, Docker Compose HA (PostgreSQL 16 + Redis 7), or Kubernetes Helm Chart.</p>
+      </div>
+      <div class="footer-row"><span>Technical Architecture</span><span>Slide 3 / 8</span></div>
+    </section>
+
+    <!-- Slide 4 -->
+    <section class="slide">
+      <div>
+        <div class="kicker">Core Security Capabilities</div>
+        <h2>Defense-in-Depth Built Into One Platform</h2>
+        <div class="grid">
+          <div class="box"><h3>Identity &amp; Federation</h3><p>Ed25519 challenge-response, WebAuthn/FIDO2, OIDC (RS256/JWKS), SAML 2.0, Direct LDAP v3, and <code>ztctl</code> operator CLI.</p></div>
+          <div class="box"><h3>Protocol-Aware Bastions</h3><p>Real SSH-2.0 Bastion (<code>rm -rf /</code>, <code>cat /etc/shadow</code>), TLS-Terminated SQL Guard (<code>DROP TABLE</code>), MongoDB Guard, and Kubernetes API Guard.</p></div>
+          <div class="box"><h3>Autonomous Containment</h3><p>OWASP CRS Virtual Patching + CISA KEV Threat Intel + UEBA triggering sub-3ms Auto Kill-Switch across nodes via Redis RESP + 24/7 Webhook alerts.</p></div>
+          <div class="box"><h3>Cryptographic Assurance</h3><p>AES-256-GCM encrypted CA keys, sealed non-exportable SoftHSM with zero-downtime key rotation, SHA-256 tamper-evident audit chain &amp; Syslog SIEM export.</p></div>
+        </div>
+      </div>
+      <div class="footer-row"><span>Capabilities</span><span>Slide 4 / 8</span></div>
+    </section>
+
+    <!-- Slide 5 -->
+    <section class="slide">
+      <div>
+        <div class="kicker">Regulatory Sovereignty</div>
+        <h2>Built for CNDP (Loi 09-08), DGSSI, NIS2 &amp; GDPR</h2>
+        <table>
+          <thead><tr><th>Regulation</th><th>Core Mandate</th><th>Sovereign Zero-Trust Alignment</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Morocco CNDP (Loi 09-08)</strong></td><td>Strict local personal data residency</td><td class="ok">100% On-Premise / Air-Gapped — zero foreign cloud relay</td></tr>
+            <tr><td><strong>Morocco DGSSI</strong></td><td>Privileged access, isolation &amp; audit</td><td class="ok">Isolated Admin Port, JIT, SSH/SQL Bastion, SHA-256 Audit</td></tr>
+            <tr><td><strong>EU NIS2 &amp; GDPR</strong></td><td>Supply-chain control &amp; rapid containment</td><td class="ok">Vendor Isolation, CISA KEV, &lt;3ms Kill-Switch, SIEM Syslog</td></tr>
+            <tr><td><strong>NIST SP 800-207 &amp; OWASP</strong></td><td>Zero-Trust &amp; AppSec L2/L3 controls</td><td class="ok">10/10 automated compliance verification (100% PASS)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="footer-row"><span>Regulatory Compliance</span><span>Slide 5 / 8</span></div>
+    </section>
+
+    <!-- Slide 6 -->
+    <section class="slide">
+      <div>
+        <div class="kicker">Transparent Engineering Proof</div>
+        <h2>Publicly Verified Security &amp; Resilience Benchmarks</h2>
+        <div class="grid">
+          <div class="box"><h3>10-Vector Live Gauntlet</h3><p><strong class="ok">10/10 PASS</strong> daily on GitHub Actions. Stolen session hijack contained in <strong>&lt; 3ms</strong>; 70/70 crypto forgery &amp; replay attacks blocked.</p></div>
+          <div class="box"><h3>142,231 Go Fuzzing Tests</h3><p>Native Go fuzzing across WAF, Ed25519 verifier, and SSH Bastion guard — <strong>0 panics, 0 crashes, 0 bypasses</strong>.</p></div>
+          <div class="box"><h3>Sustained Soak Test</h3><p><strong class="ok">1,500/1,500 OK</strong> (438 req/s) with bounded memory and 100% valid SHA-256 audit chain.</p></div>
+          <div class="box"><h3>Supply-Chain Hygiene</h3><p>GitHub CodeQL v4 (<strong>PASS</strong>), OpenSSF Scorecard (<strong>PASS</strong>), <code>npm audit</code> (<strong>0 vulns</strong>), and CycloneDX 1.5 SBOM.</p></div>
+        </div>
+      </div>
+      <div class="footer-row"><span>Live Verification</span><span>Slide 6 / 8</span></div>
+    </section>
+
+    <!-- Slide 7 -->
+    <section class="slide">
+      <div>
+        <div class="kicker">Competitive Landscape</div>
+        <h2>Why Organizations Choose Sovereign Zero-Trust</h2>
+        <table>
+          <thead><tr><th>Capability</th><th>Sovereign ZT (v1.4.1)</th><th>Cloudflare / Zscaler</th><th>Teleport</th><th>CyberArk</th></tr></thead>
+          <tbody>
+            <tr><td>100% Air-Gapped Sovereignty</td><td class="ok">Yes (Native)</td><td>Cloud-Dependent</td><td>Partial</td><td>Complex</td></tr>
+            <tr><td>Unified ZTNA + WAF + PAM + Kill-Switch</td><td class="ok">All-in-One</td><td>No Deep PAM</td><td>No WAF/UEBA</td><td>PAM Only</td></tr>
+            <tr><td>Deployment Time</td><td class="ok">&lt; 15 Minutes</td><td>Fast (Cloud)</td><td>Hours</td><td>Months</td></tr>
+            <tr><td>Transparent Open-Source &amp; SBOM</td><td class="ok">MIT + CycloneDX</td><td>Closed</td><td>Open-Core</td><td>Closed</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="footer-row"><span>Competitive Edge</span><span>Slide 7 / 8</span></div>
+    </section>
+
+    <!-- Slide 8 -->
+    <section class="slide">
+      <div>
+        <div class="kicker">Engagement &amp; Commercial Model</div>
+        <h2>Start With a Zero-Risk 14-Day Pilot</h2>
+        <div class="grid">
+          <div class="box"><h3>Community (MIT — Free)</h3><p>Full open-source gateway, Go Data Plane, SSH/SQL/MongoDB/K8s guards, and signed Air-Gapped Offline Bundle.</p></div>
+          <div class="box"><h3>Enterprise Sovereign</h3><p>Annual SLA license, Multi-Node HA (PostgreSQL/Redis/K8s Helm), custom AD/SAML/HSM integration, and dedicated support.</p></div>
+          <div class="box"><h3>Channel Partners</h3><p>25%–30% reseller margin for cybersecurity &amp; IT integrators with full RFP technical backing.</p></div>
+        </div>
+        <div class="arch" style="margin-top:22px;">
+Contact: ahmed69boukhrouf@gmail.com
+Live Simulator: https://ahmed69boukhrouf-crypto.github.io/sovereign-zero-trust-gateway/
+Release v1.4.1: https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/releases/tag/v1.4.1
+        </div>
+      </div>
+      <div class="footer-row"><span>Next Steps — Book a 10-Minute Live Demo</span><span>Slide 8 / 8</span></div>
+    </section>
+  </main>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    let current = 0;
+
+    function showSlide(idx) {
+      current = (idx + slides.length) % slides.length;
+      slides.forEach((s, i) => s.classList.toggle('active', i === current));
+      document.getElementById('counter').textContent = (current + 1) + ' / ' + slides.length;
+    }
+
+    function nextSlide() { showSlide(current + 1); }
+    function prevSlide() { showSlide(current - 1); }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === ' ') nextSlide();
+      if (e.key === 'ArrowLeft') prevSlide();
+    });
+  </script>
+</body>
+</html>
