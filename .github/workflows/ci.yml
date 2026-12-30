@@ -39,7 +39,7 @@ jobs:
         working-directory: go-dataplane
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26"
       - name: Tidy, Vet, Test, Fuzz and Build Go Data Plane & SSH Bastion
