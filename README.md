@@ -1,0 +1,56 @@
+# Sovereign Zero-Trust & Auto Kill-Switch Gateway
+
+[![CI & NIST/OWASP Compliance](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/ci.yml)
+[![CodeQL Security Analysis](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/codeql.yml/badge.svg)](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/badge)](https://scorecard.dev/viewer/?uri=github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+An **Air-Gapped, 100% On-Premise Sovereign Zero-Trust Control Plane & High-Speed Go Data Plane** engineered to protect critical government, banking, and legacy infrastructure against modern cyberattacks (unpatched legacy systems, lateral movement, supply-chain/vendor breaches, phishing/session hijacking, and delayed detection).
+
+---
+
+## Core Architecture
+
+`User / Vendor -> [Go High-Speed Data Plane + Real SSH-2.0 Bastion] -> [Sovereign Control Plane: FIDO2/OIDC/SAML/LDAP + JIT Policy + OWASP WAF + UEBA + Auto Kill-Switch] -> Hidden Legacy / Internal Services`
+
+### Key Capabilities
+- **100% Sovereign & Air-Gapped:** Runs completely on-premise with offline packaging (`MANIFEST.sha256` integrity verification) and zero cloud lock-in.
+- **High-Speed Go Data Plane + Real SSH-2.0 Bastion:** Compiled Go reverse proxy (`go-dataplane/`) with sub-millisecond WAF & rate-limiting + real `golang.org/x/crypto/ssh` bastion blocking destructive commands (`rm -rf /`, `cat /etc/shadow`, `curl | bash`).
+- **Phishing-Resistant Identity & Enterprise Federation:** Ed25519 challenge-response, WebAuthn/FIDO2 verification, device+IP session binding, **OIDC (`RS256/JWKS` & `HS256`)**, **SAML 2.0**, and **Direct LDAP v3 (`Active Directory`)**.
+- **Default-Deny Micro-segmentation & Just-In-Time (`JIT`) Access:** Ephemeral role-scoped access approvals, strict Vendor Isolation, and Egress Allowlist filtering.
+- **Virtual Patching WAF, SQL Guard & Auto Kill-Switch:** OWASP CRS virtual patching (`SQLi`, `XSS`, `XXE`, `Path Traversal`, `SSRF`, `Log4Shell JNDI`, `Prototype Pollution`, `CMDi`), Protocol-Aware Database `SQL Guard` (`DROP TABLE` / `COPY TO PROGRAM` blocking), UEBA behavioral anomaly detection, and instant **Auto Kill-Switch** session revocation & identity freeze.
+- **Sealed HSM Vault & Tamper-Evident Audit Chain:** Non-exportable `SoftHSM` with zero-downtime key rotation, `AES-256-GCM` encrypted CA key persistence, SHA-256 hash-chained audit logs, and `JSON` / `RFC 5424 Syslog` SIEM export.
+- **Multi-Node Active-Active HA:** Built-in `SQLite` (single-node) + official `PostgreSQL` (`pg`) driver + `Redis RESP` Kill-Switch pub/sub bus + `Docker Compose HA` stack (`Nginx + 2 Gateways + Go Data Plane + Postgres 16 + Redis 7 + Keycloak`).
+- **Enterprise Admin Dashboard:** Hardened `HttpOnly; SameSite=Strict` cookie + CSRF auth, KPI cards, Dynamic Service & Identity CRUD, and interactive **SSH/SQL Session Replay Player**.
+
+---
+
+## Live Verification & Global Compliance Readiness
+
+See the full measured audit report in [`reports/CERTIFICATION_READINESS_REPORT.md`](reports/CERTIFICATION_READINESS_REPORT.md) and [`reports/sbom.cyclonedx.json`](reports/sbom.cyclonedx.json).
+
+- **NIST SP 800-207 (Zero Trust) + OWASP ASVS L2/L3 + Chaos Resilience:** `10/10 (100%)`
+- **Automated Red-Team Security Audit:** `7/7 PASS`
+- **Go Native Fuzzing (`FuzzInspectWAF`, `FuzzVerifyEd25519Token`, `FuzzIsDangerousSshCommand`):** `142,231` adversarial executions — `0` crashes, `0` bypasses
+- **SCA (`npm audit`) & `go vet`:** `0` vulnerabilities
+
+---
+
+## Quick Start
+
+```bash
+# 1. Initialize sovereign SQLite DB, TLS X.509 certificate, and .env.sovereign
+npm run setup
+
+# 2. Run all tests & security audits
+npm test
+npm run security:redteam
+npm run audit:compliance
+npm run sbom:generate
+
+# 3. Start Control Plane + Admin Dashboard (http://127.0.0.1:8443/dashboard)
+npm start
+
+# 4. Build Air-Gapped Offline Bundle (dist/sovereign-zt-offline-bundle)
+npm run package:offline
+```
