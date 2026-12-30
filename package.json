@@ -21,6 +21,7 @@
     "sbom:generate": "node scripts/generate-sbom.js",
     "pilot:report": "node scripts/pilot-report.js",
     "perf:load": "node scripts/load-test.js",
+    "perf:soak": "node scripts/soak-test.js",
     "package:offline": "node scripts/package-offline.js"
   },
   "dependencies": {
