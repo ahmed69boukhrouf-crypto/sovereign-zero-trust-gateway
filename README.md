@@ -1,6 +1,7 @@
 # Sovereign Zero-Trust & Auto Kill-Switch Gateway
 
 [![CI & NIST/OWASP Compliance](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/ci.yml)
+[![10-Vector Live Adversarial Gauntlet](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/gauntlet.yml/badge.svg)](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/gauntlet.yml)
 [![CodeQL Security Analysis](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/codeql.yml/badge.svg)](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/badge)](https://scorecard.dev/viewer/?uri=github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)

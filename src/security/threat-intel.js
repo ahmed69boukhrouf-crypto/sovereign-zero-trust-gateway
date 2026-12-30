@@ -28,7 +28,7 @@ export class ThreatIntelEngine {
         },
         {
           cveId: 'CVE-2023-46805',
-          regex: '/api/v1/totp/user-backup-code/\\.\\./\\.\\./system/',
+          regex: '/api/v1/totp/user-backup-code',
           description: 'Ivanti Connect Secure Auth Bypass Probe',
         },
       ],

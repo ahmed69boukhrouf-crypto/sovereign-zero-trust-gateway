@@ -16,6 +16,7 @@
     "test": "node --test test/gateway.test.js test/enterprise.test.js test/enterprise-ha.test.js test/v13.test.js test/v14.test.js",
     "demo:lab": "node scripts/demo-lab.js",
     "security:redteam": "node scripts/red-team.js",
+    "test:gauntlet": "node scripts/adversarial-gauntlet.js",
     "audit:compliance": "node scripts/compliance-audit.js",
     "sbom:generate": "node scripts/generate-sbom.js",
     "pilot:report": "node scripts/pilot-report.js",
