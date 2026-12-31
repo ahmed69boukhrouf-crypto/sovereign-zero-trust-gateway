@@ -71,7 +71,7 @@
       </div>
     </div>
     <div class="controls">
-      <input id="adminKey" type="password" value="" placeholder="Enter Admin API Key" />
+      <input id="adminKey" type="password" value="" aria-label="Admin API Key" placeholder="Enter Admin API Key" />
       <button onclick="adminLogin()">Sign In (Cookie)</button>
       <button class="secondary" onclick="adminLogout()">Sign Out</button>
       <button class="ok" onclick="startPasskeyAuth()">Passkey / FIDO2</button>
@@ -93,9 +93,9 @@
       <h2>Protected Assets &amp; Services <span id="svcCount" class="badge ok">0</span></h2>
       <div id="servicesBox" class="empty">Sign in to view protected services...</div>
       <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
-        <input id="newSvcId" placeholder="ID (e.g. hr-legacy)" style="min-width: 110px; flex: 1;" />
-        <input id="newSvcPrefix" placeholder="/svc/hr" style="min-width: 100px; flex: 1;" />
-        <input id="newSvcTarget" placeholder="http://127.0.0.1:9001" style="min-width: 140px; flex: 1;" />
+        <input id="newSvcId" aria-label="Service ID" placeholder="ID (e.g. hr-legacy)" style="min-width: 110px; flex: 1;" />
+        <input id="newSvcPrefix" aria-label="Service Path Prefix" placeholder="/svc/hr" style="min-width: 100px; flex: 1;" />
+        <input id="newSvcTarget" aria-label="Service Target URL" placeholder="http://127.0.0.1:9001" style="min-width: 140px; flex: 1;" />
         <button class="ok" onclick="addService()">Add Service</button>
       </div>
     </section>
@@ -119,9 +119,9 @@
       <h2>Identity Manager <span id="idCount" class="badge ok">0</span></h2>
       <div id="identitiesBox" class="empty">Sign in to view enrolled identities...</div>
       <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
-        <input id="newId" placeholder="ID (e.g. op-02)" style="min-width: 100px; flex: 1;" />
-        <input id="newIdName" placeholder="Full Name" style="min-width: 100px; flex: 1;" />
-        <input id="newIdRole" placeholder="Role (admin/operator/vendor)" style="min-width: 120px; flex: 1;" />
+        <input id="newId" aria-label="Identity ID" placeholder="ID (e.g. op-02)" style="min-width: 100px; flex: 1;" />
+        <input id="newIdName" aria-label="Identity Full Name" placeholder="Full Name" style="min-width: 100px; flex: 1;" />
+        <input id="newIdRole" aria-label="Identity Role" placeholder="Role (admin/operator/vendor)" style="min-width: 120px; flex: 1;" />
         <button class="ok" onclick="enrollIdentity()">Enroll &amp; Mint Key</button>
       </div>
     </section>

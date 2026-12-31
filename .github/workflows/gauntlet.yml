@@ -22,6 +22,6 @@ jobs:
         with:
           node-version: "22"
       - name: Install Dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: Run 10-Vector Adversarial Gauntlet
         run: npm run test:gauntlet

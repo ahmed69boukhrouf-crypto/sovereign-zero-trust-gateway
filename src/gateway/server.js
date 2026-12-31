@@ -194,10 +194,38 @@ export function createZeroTrustGateway(customConfig = {}) {
     return true;
   }
 
+  function sanitizeProxyHeaders(rawHeaders, extra = {}) {
+    const out = {};
+    for (const [k, v] of Object.entries(rawHeaders || {})) {
+      const lower = k.toLowerCase();
+      if (lower === 'transfer-encoding' || lower === 'connection') continue;
+      if (lower === 'location') {
+        const loc = String(v || '');
+        // Prevent open redirects via untrusted upstream Location headers
+        if (loc.startsWith('/') && !loc.startsWith('//') && !loc.includes('\\')) {
+          out[lower] = loc;
+        }
+        continue;
+      }
+      out[lower] = v;
+    }
+    return {
+      ...out,
+      'x-content-type-options': 'nosniff',
+      'x-protected-by': 'Sovereign-Zero-Trust-Gateway',
+      ...extra,
+    };
+  }
+
   function proxyToUpstream(req, res, { service, identity, rawBody }) {
-    const upstreamUrl = new URL(service.target);
-    const strippedPath = req.url.slice(service.prefix.length) || '/';
-    const assertion = ca.signInternalAssertion(identity, service.id);
+    const registeredService = Object.values(config.services).find((s) => s.id === service.id);
+    if (!registeredService) {
+      sendJson(res, 404, { ok: false, error: 'UNKNOWN_SERVICE' });
+      return;
+    }
+    const upstreamUrl = new URL(registeredService.target);
+    const strippedPath = req.url.slice(registeredService.prefix.length) || '/';
+    const assertion = ca.signInternalAssertion(identity, registeredService.id);
     const isHttps = upstreamUrl.protocol === 'https:';
     const transport = isHttps ? https : http;
 
@@ -270,12 +298,11 @@ export function createZeroTrustGateway(customConfig = {}) {
               });
             }
             const outBuf = Buffer.from(cleanText, 'utf8');
-            const headers = { ...proxyRes.headers, 'x-protected-by': 'Sovereign-Zero-Trust-Gateway' };
-            delete headers['content-length'];
-            delete headers['transfer-encoding'];
-            if (redactedCount > 0) headers['x-zt-dlp-redacted'] = String(redactedCount);
+            const extraHeaders = { 'content-length': outBuf.length };
+            if (redactedCount > 0) extraHeaders['x-zt-dlp-redacted'] = String(redactedCount);
+            const headers = sanitizeProxyHeaders(proxyRes.headers, extraHeaders);
             if (!res.headersSent) {
-              res.writeHead(proxyRes.statusCode || 502, { ...headers, 'content-length': outBuf.length });
+              res.writeHead(proxyRes.statusCode || 502, headers);
               res.end(outBuf);
             }
           });
@@ -300,10 +327,7 @@ export function createZeroTrustGateway(customConfig = {}) {
           return;
         }
 
-        res.writeHead(proxyRes.statusCode || 502, {
-          ...proxyRes.headers,
-          'x-protected-by': 'Sovereign-Zero-Trust-Gateway',
-        });
+        res.writeHead(proxyRes.statusCode || 502, sanitizeProxyHeaders(proxyRes.headers));
         let streamedBytes = 0;
         proxyRes.on('data', (chunk) => {
           streamedBytes += chunk.length;

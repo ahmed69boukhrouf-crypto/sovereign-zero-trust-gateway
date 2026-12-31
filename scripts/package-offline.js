@@ -30,7 +30,7 @@ function walkFiles(dir, base = dir) {
       files.push(path.relative(base, full).replace(/\\/g, '/'));
     }
   }
-  return files.sort();
+  return files.sort((a, b) => a.localeCompare(b));
 }
 
 function buildOfflineBundle() {

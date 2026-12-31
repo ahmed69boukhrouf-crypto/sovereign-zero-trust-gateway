@@ -12,7 +12,7 @@ const WAF_RULES = [
     category: 'SQL_INJECTION',
     severity: 'critical',
     riskPoints: 45,
-    pattern: /(?:\b(?:union\s+select|select\s+[^;\r\n]{1,200}\s+from|insert\s+into|drop\s+table|or\s+1\s*=\s*1)\b|'--|--\s|;\s*drop\b)/i,
+    pattern: /(?:\b(?:union\s+select|insert\s+into|drop\s+table|or\s+1\s*=\s*1)\b|\bselect\s+[a-z0-9_*,.\s]{1,80}\bfrom\b|'--|--\s|;\s*drop\b)/i,
   },
   {
     id: 'WAF-XSS-01',
@@ -26,7 +26,7 @@ const WAF_RULES = [
     category: 'XXE_INJECTION',
     severity: 'critical',
     riskPoints: 50,
-    pattern: /(<!DOCTYPE\s+[^>]*\[|<!ENTITY\s+\w+\s+SYSTEM\b)/i,
+    pattern: /(?:<!DOCTYPE\s+[^>\[]{1,120}\[|<!ENTITY\s+\w+\s+SYSTEM\b)/i,
   },
   {
     id: 'WAF-TRAVERSAL-01',
@@ -124,12 +124,12 @@ function decodeUpTo3(input) {
 
 export function deepNormalize(input) {
   const s = decodeUpTo3(input);
-  return stripBlockCommentsLinear(s.replace(/\x00/g, ''), ' ').replace(/[\r\n\t]+/g, ' ');
+  return stripBlockCommentsLinear(s.split('\u0000').join(''), ' ').replace(/[\r\n\t]+/g, ' ');
 }
 
 function deepNormalizeCollapsed(input) {
   const s = decodeUpTo3(input);
-  return stripBlockCommentsLinear(s.replace(/\x00/g, ''), '').replace(/[\r\n\t]+/g, ' ');
+  return stripBlockCommentsLinear(s.split('\u0000').join(''), '').replace(/[\r\n\t]+/g, ' ');
 }
 
 export class VirtualPatchingWaf {
@@ -189,7 +189,9 @@ export class VirtualPatchingWaf {
     const norm = path.posix.normalize(decodeUpTo3(rawPathname));
     if (
       this.allowlistPaths.some((prefix) => {
-        const p = path.posix.normalize(String(prefix || '')).replace(/\/+$/, '') || '/';
+        let p = path.posix.normalize(String(prefix || ''));
+        while (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
+        p = p || '/';
         return norm === p || norm.startsWith(p === '/' ? '/' : `${p}/`);
       })
     ) {

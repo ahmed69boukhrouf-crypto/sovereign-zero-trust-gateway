@@ -41,7 +41,7 @@ services:
       ZT_PORT: "8443"
       ZT_ADMIN_KEY: "${ZT_ADMIN_KEY:-change-me-ha-key}"
       ZT_REDIS_HOST: "redis-ha"
-      ZT_PG_URL: "postgres://sovereign:${PG_PASS:-sovereign}@postgres-ha:5432/sovereign_zt"
+      ZT_PG_URL: "postgres://sovereign:${PG_PASS:?PG_PASS required}@postgres-ha:5432/sovereign_zt"
     depends_on:
       postgres-ha:
         condition: service_healthy
@@ -59,7 +59,7 @@ services:
       ZT_PORT: "8443"
       ZT_ADMIN_KEY: "${ZT_ADMIN_KEY:-change-me-ha-key}"
       ZT_REDIS_HOST: "redis-ha"
-      ZT_PG_URL: "postgres://sovereign:${PG_PASS:-sovereign}@postgres-ha:5432/sovereign_zt"
+      ZT_PG_URL: "postgres://sovereign:${PG_PASS:?PG_PASS required}@postgres-ha:5432/sovereign_zt"
     depends_on:
       postgres-ha:
         condition: service_healthy
@@ -72,7 +72,7 @@ services:
     environment:
       POSTGRES_DB: sovereign_zt
       POSTGRES_USER: sovereign
-      POSTGRES_PASSWORD: "${PG_PASS:-sovereign}"
+      POSTGRES_PASSWORD: "${PG_PASS:?PG_PASS required}"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sovereign -d sovereign_zt"]
       interval: 10s

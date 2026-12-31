@@ -82,10 +82,17 @@ export class Saml2FederationAdapter {
     const notBefore = (assertionXml.match(/NotBefore="([^"]+)"/) || [])[1];
     const notOnOrAfter = (assertionXml.match(/NotOnOrAfter="([^"]+)"/) || [])[1];
     const nameId = (assertionXml.match(/<NameID>([^<]+)<\/NameID>/) || [])[1];
-    const groupsAttrMatch = assertionXml.match(/<Attribute\s+[^>]*Name="groups"[^>]*>([\s\S]*?)<\/Attribute>/);
-    const groups = groupsAttrMatch
-      ? Array.from(groupsAttrMatch[1].matchAll(/<AttributeValue>([^<]+)<\/AttributeValue>/g)).map((m) => m[1])
-      : [];
+    const groups = [];
+    const attrTagIdx = assertionXml.indexOf('Name="groups"');
+    if (attrTagIdx !== -1) {
+      const attrEnd = assertionXml.indexOf('</Attribute>', attrTagIdx);
+      if (attrEnd !== -1) {
+        const block = assertionXml.slice(attrTagIdx, attrEnd);
+        for (const m of block.matchAll(/<AttributeValue>([^<]+)<\/AttributeValue>/g)) {
+          groups.push(m[1]);
+        }
+      }
+    }
 
     if (issuer !== this.samlConfig.idpIssuer) return { ok: false, error: 'SAML_ISSUER_MISMATCH' };
     if (notBefore) {
@@ -94,7 +101,7 @@ export class Saml2FederationAdapter {
         return { ok: false, error: 'SAML_ASSERTION_NOT_YET_VALID' };
       }
     }
-    const expiresAtMs = notOnOrAfter ? Date.parse(notOnOrAfter) : NaN;
+    const expiresAtMs = notOnOrAfter ? Date.parse(notOnOrAfter) : Number.NaN;
     if (!notOnOrAfter || Number.isNaN(expiresAtMs) || Date.now() > expiresAtMs) {
       return { ok: false, error: 'SAML_ASSERTION_EXPIRED' };
     }

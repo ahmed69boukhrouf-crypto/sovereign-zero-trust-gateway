@@ -34,8 +34,22 @@ function parseArgs(argv) {
   return { cmd, flags };
 }
 
+function sanitizeGatewayUrl(rawUrl) {
+  const parsed = new URL(String(rawUrl || 'http://127.0.0.1:8443'));
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Gateway URL must use http:// or https://');
+  }
+  return `${parsed.protocol}//${parsed.host}`;
+}
+
+function sanitizeFilePath(rawPath) {
+  const s = String(rawPath || '');
+  if (!s || s.includes('\0')) throw new Error('Invalid file path');
+  return path.resolve(s);
+}
+
 function getSessionFile(flags) {
-  return flags['session-file'] || path.join(os.homedir(), '.ztctl-session.json');
+  return flags['session-file'] ? sanitizeFilePath(flags['session-file']) : path.join(os.homedir(), '.ztctl-session.json');
 }
 
 function loadSession(flags) {
@@ -46,7 +60,7 @@ function loadSession(flags) {
 
 async function main() {
   const { cmd, flags } = parseArgs(process.argv);
-  const defaultUrl = flags.url || process.env.ZT_URL || 'http://127.0.0.1:8443';
+  const defaultUrl = sanitizeGatewayUrl(flags.url || process.env.ZT_URL || 'http://127.0.0.1:8443');
 
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     console.log(`ztctl — Sovereign Zero-Trust CLI v1.5.1
@@ -61,9 +75,9 @@ Commands:
 
   if (cmd === 'login') {
     const id = flags.id;
-    const keyPath = flags.key;
+    const keyPath = sanitizeFilePath(flags.key);
     const device = flags.device || `ztctl-${os.hostname()}`;
-    if (!id || !keyPath) throw new Error('login requires --id and --key');
+    if (!id || !flags.key) throw new Error('login requires --id and --key');
     const privPem = fs.readFileSync(keyPath, 'utf8');
 
     const chRes = await fetch(`${defaultUrl}/auth/challenge`, {
@@ -98,7 +112,8 @@ Commands:
   if (cmd === 'jit') {
     const sess = loadSession(flags);
     if (!flags.service) throw new Error('jit requires --service');
-    const res = await fetch(`${flags.url || sess.url}/api/jit/request`, {
+    const jitBaseUrl = sanitizeGatewayUrl(flags.url || sess.url);
+    const res = await fetch(`${jitBaseUrl}/api/jit/request`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${sess.token}`,

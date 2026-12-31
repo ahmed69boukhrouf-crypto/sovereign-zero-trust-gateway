@@ -21,8 +21,8 @@ function normalizeK8sPath(k8sPath) {
     }
   }
   let norm = path.posix.normalize(s.replace(/\/+/g, '/'));
-  if (norm.length > 1) {
-    norm = norm.replace(/\/+$/, '');
+  while (norm.length > 1 && norm.endsWith('/')) {
+    norm = norm.slice(0, -1);
   }
   return norm;
 }

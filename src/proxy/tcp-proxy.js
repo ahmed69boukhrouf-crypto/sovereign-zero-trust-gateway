@@ -7,16 +7,16 @@ import { generateSelfSignedTlsCert } from '../crypto/tls.js';
 const DANGEROUS_SQL_PATTERNS = [
   { id: 'SQL-GUARD-DROP', pattern: /\bDROP\s+(TABLE|DATABASE|SCHEMA)\b/i },
   { id: 'SQL-GUARD-TRUNCATE', pattern: /\bTRUNCATE\s+(?:TABLE\s+)?[a-zA-Z0-9_."]+/i },
-  { id: 'SQL-GUARD-COPY-EXEC', pattern: /\bCOPY\s+[\s\S]*?\s+(?:TO|FROM)\s+PROGRAM\b/i },
+  { id: 'SQL-GUARD-COPY-EXEC', pattern: /\bCOPY\s+[^;\r\n]{1,200}\s+(?:TO|FROM)\s+PROGRAM\b/i },
   { id: 'SQL-GUARD-ROLE', pattern: /\bALTER\s+(ROLE|USER)\b/i },
 ];
 
 // Destructive / credential-dump SSH shell commands blocked in SSH Bastion mode
 const DANGEROUS_SSH_PATTERNS = [
-  { id: 'SSH-GUARD-RM-ROOT', pattern: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+\/(\s|$)/i },
+  { id: 'SSH-GUARD-RM-ROOT', pattern: /\brm\s+-[a-z]{0,4}r[a-z]{0,4}f[a-z]{0,4}\s+\/(?:\s|$)/i },
   { id: 'SSH-GUARD-SHADOW', pattern: /\b(cat|less|more|head|tail)\s+\/etc\/shadow\b/i },
-  { id: 'SSH-GUARD-CURL-SH', pattern: /(curl|wget)\s+[^|\n]+\|\s*(sh|bash)\b/i },
-  { id: 'SSH-GUARD-REVSHELL', pattern: /\b(nc|ncat|bash)\s+.*(-e\s+\/bin\/|\/dev\/tcp\/)/i },
+  { id: 'SSH-GUARD-CURL-SH', pattern: /\b(?:curl|wget)\s+[^|\r\n]{1,200}\|\s*(?:sh|bash)\b/i },
+  { id: 'SSH-GUARD-REVSHELL', pattern: /\b(?:nc|ncat|bash)\s+[^\r\n]{0,160}(?:-e\s+\/bin\/|\/dev\/tcp\/)/i },
 ];
 
 // Destructive / injection MongoDB & NoSQL operations blocked in MongoDB Guard mode
