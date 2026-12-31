@@ -425,6 +425,14 @@ export function createZeroTrustGateway(customConfig = {}) {
     }
 
     // ------------------------------------------------------------------
+    // 0. Health / Readiness Probe (Docker HEALTHCHECK & Kubernetes probes — zero sensitive metadata)
+    // ------------------------------------------------------------------
+    if (req.method === 'GET' && pathname === '/health') {
+      sendJson(res, 200, { ok: true, status: 'healthy', service: 'sovereign-zero-trust-gateway' });
+      return;
+    }
+
+    // ------------------------------------------------------------------
     // 1. Admin Dashboard UI (Phase 4) — blocked on public plane if isolateAdminPlane is enabled
     // ------------------------------------------------------------------
     if (req.method === 'GET' && (pathname === '/' || pathname === '/dashboard')) {
