@@ -26,6 +26,7 @@ Thank you for your interest in contributing to **Sovereign Zero-Trust & Auto Kil
    cd go-dataplane && go vet ./... && go test -v ./...
    ```
 4. Ensure all new features include unit/integration tests and preserve 100% English documentation.
+5. **Developer Certificate of Origin (`DCO`):** Sign off all commits using `git commit -s` to certify you have the right to submit the contribution under the MIT License.
 
 ## Security Contributions
 For security vulnerabilities, **do not open a public issue or PR**. Follow the responsible disclosure procedure in [`SECURITY.md`](SECURITY.md).

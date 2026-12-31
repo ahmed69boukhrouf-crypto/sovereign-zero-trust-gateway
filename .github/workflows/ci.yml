@@ -19,8 +19,8 @@ jobs:
           node-version: "22"
       - name: Install Dependencies
         run: npm ci
-      - name: Run Integration & Enterprise Tests
-        run: npm test
+      - name: Run Integration & Enterprise Tests with Coverage
+        run: npm run test:coverage
       - name: Run Automated Red-Team Security Audit
         run: npm run security:redteam
       - name: Run NIST 800-207 & OWASP ASVS Compliance Audit
