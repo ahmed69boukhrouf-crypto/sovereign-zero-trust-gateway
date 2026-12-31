@@ -226,7 +226,7 @@ export function createZeroTrustGateway(customConfig = {}) {
     const upstreamUrl = new URL(registeredService.target);
     if (
       (upstreamUrl.protocol !== 'http:' && upstreamUrl.protocol !== 'https:') ||
-      upstreamUrl.hostname === '169.254.169.254' ||
+      upstreamUrl.hostname.startsWith('169.254.') ||
       upstreamUrl.hostname === 'metadata.google.internal'
     ) {
       sendJson(res, 403, { ok: false, error: 'UPSTREAM_HOST_BLOCKED' });

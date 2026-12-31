@@ -31,17 +31,17 @@ type DeviceAttestationPayload struct {
 func probeDiskEncryption() bool {
 	switch runtime.GOOS {
 	case "windows":
-		out, err := exec.Command("powershell", "-NoProfile", "-Command",
+		out, err := exec.Command(`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-Command",
 			"(Get-BitLockerVolume -MountPoint C: -ErrorAction SilentlyContinue).ProtectionStatus").Output()
 		if err == nil && strings.Contains(strings.ToLower(string(out)), "on") {
 			return true
 		}
 		return false
 	case "darwin":
-		out, err := exec.Command("fdesetup", "status").Output()
+		out, err := exec.Command("/usr/bin/fdesetup", "status").Output()
 		return err == nil && strings.Contains(string(out), "FileVault is On")
 	default:
-		out, err := exec.Command("lsblk", "-o", "TYPE").Output()
+		out, err := exec.Command("/usr/bin/lsblk", "-o", "TYPE").Output()
 		return err == nil && strings.Contains(strings.ToLower(string(out)), "crypt")
 	}
 }
@@ -49,13 +49,13 @@ func probeDiskEncryption() bool {
 func probeFirewall() bool {
 	switch runtime.GOOS {
 	case "windows":
-		out, err := exec.Command("netsh", "advfirewall", "show", "allprofiles", "state").Output()
+		out, err := exec.Command(`C:\Windows\System32\netsh.exe`, "advfirewall", "show", "allprofiles", "state").Output()
 		return err == nil && strings.Contains(strings.ToUpper(string(out)), "ON")
 	case "darwin":
 		out, err := exec.Command("/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate").Output()
 		return err == nil && strings.Contains(strings.ToLower(string(out)), "enabled")
 	default:
-		out, err := exec.Command("ufw", "status").Output()
+		out, err := exec.Command("/usr/sbin/ufw", "status").Output()
 		return err == nil && strings.Contains(strings.ToLower(string(out)), "active")
 	}
 }

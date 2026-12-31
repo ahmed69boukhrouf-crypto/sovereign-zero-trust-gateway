@@ -130,8 +130,7 @@ jobs:
       - name: OWASP ZAP Live Baseline Penetration Scan
         run: |
           mkdir -p zap-out
-          chmod 777 zap-out
-          docker run --rm --network host -v "$PWD/zap-out:/zap/wrk:rw" \
+          docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD/zap-out:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
             -t http://127.0.0.1:18443/health -I -w zap-report.md || true
           cat zap-out/zap-report.md || true
@@ -152,7 +151,7 @@ jobs:
       - name: Build Image & Deploy Live into Real Kubernetes (kind) Cluster
         run: |
           docker build -t sovereign-zt:ci-audit .
-          curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
+          curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
           chmod +x /tmp/kind
           /tmp/kind create cluster --name zt-audit --wait 90s
           /tmp/kind load docker-image sovereign-zt:ci-audit --name zt-audit
