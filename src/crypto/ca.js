@@ -60,16 +60,24 @@ export class SovereignIdentityAuthority {
 
     if (caKeyPath && fs.existsSync(caKeyPath)) {
       const enc = JSON.parse(fs.readFileSync(caKeyPath, 'utf8'));
-      const key = crypto.scryptSync(passphrase, Buffer.from(enc.salt, 'hex'), 32);
-      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(enc.iv, 'hex'));
-      decipher.setAuthTag(Buffer.from(enc.tag, 'hex'));
-      const privPem = Buffer.concat([
-        decipher.update(Buffer.from(enc.ciphertext, 'base64')),
-        decipher.final(),
-      ]).toString('utf8');
-      const privateKey = crypto.createPrivateKey(privPem);
-      const publicKey = crypto.createPublicKey(privateKey);
-      return { publicKey, privateKey };
+      const kdfParams = enc.kdfParams || { N: 16384, r: 8, p: 1 };
+      const key = crypto.scryptSync(passphrase, Buffer.from(enc.salt, 'hex'), 32, kdfParams);
+      let plainBuf;
+      try {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(enc.iv, 'hex'));
+        if (enc.aad) decipher.setAAD(Buffer.from(enc.aad, 'utf8'));
+        decipher.setAuthTag(Buffer.from(enc.tag, 'hex'));
+        plainBuf = Buffer.concat([
+          decipher.update(Buffer.from(enc.ciphertext, 'base64')),
+          decipher.final(),
+        ]);
+        const privateKey = crypto.createPrivateKey(plainBuf.toString('utf8'));
+        const publicKey = crypto.createPublicKey(privateKey);
+        return { publicKey, privateKey };
+      } finally {
+        key.fill(0);
+        if (plainBuf) plainBuf.fill(0);
+      }
     }
 
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -78,16 +86,27 @@ export class SovereignIdentityAuthority {
       const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
       const salt = crypto.randomBytes(16);
       const iv = crypto.randomBytes(12);
-      const key = crypto.scryptSync(passphrase, salt, 32);
-      const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-      const ciphertext = Buffer.concat([cipher.update(privPem, 'utf8'), cipher.final()]);
-      const tag = cipher.getAuthTag();
+      const kdfParams = { N: 16384, r: 8, p: 1 };
+      const aad = 'sovereign-ca-v1';
+      const key = crypto.scryptSync(passphrase, salt, 32, kdfParams);
+      let ciphertext;
+      let tag;
+      try {
+        const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+        cipher.setAAD(Buffer.from(aad, 'utf8'));
+        ciphertext = Buffer.concat([cipher.update(privPem, 'utf8'), cipher.final()]);
+        tag = cipher.getAuthTag();
+      } finally {
+        key.fill(0);
+      }
       fs.writeFileSync(
         caKeyPath,
         JSON.stringify(
           {
             alg: 'AES-256-GCM',
             kdf: 'scrypt',
+            kdfParams,
+            aad,
             salt: salt.toString('hex'),
             iv: iv.toString('hex'),
             tag: tag.toString('hex'),
@@ -96,7 +115,7 @@ export class SovereignIdentityAuthority {
           null,
           2
         ),
-        'utf8'
+        { encoding: 'utf8', mode: 0o600 }
       );
     }
     return { publicKey, privateKey };

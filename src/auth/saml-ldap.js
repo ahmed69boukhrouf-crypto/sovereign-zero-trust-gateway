@@ -12,6 +12,7 @@ export class Saml2FederationAdapter {
     this.config = config;
     this.ca = ca;
     this.audit = audit;
+    this.consumedAssertions = new Map(); // sha256(assertionXml) -> expiresAtMs
     this.samlConfig = config.saml || {
       idpIssuer: process.env.ZT_SAML_ISSUER || 'https://adfs.internal.gov.local/adfs/services/trust',
       idpPublicKeyPem: null,
@@ -58,13 +59,16 @@ export class Saml2FederationAdapter {
       return { ok: false, error: 'INVALID_SAML_BASE64' };
     }
 
-    const assertionMatch = xml.match(/(<Assertion[\s\S]*?<\/Assertion>)/);
+    const allAssertions = xml.match(/<Assertion[\s\S]*?<\/Assertion>/g) || [];
     const sigMatch = xml.match(/<SignatureValue>([^<]+)<\/SignatureValue>/);
-    if (!assertionMatch || !sigMatch) {
+    if (allAssertions.length === 0 || !sigMatch) {
       return { ok: false, error: 'MALFORMED_SAML_RESPONSE' };
     }
+    if (allAssertions.length > 1) {
+      return { ok: false, error: 'SAML_XSW_MULTIPLE_ASSERTIONS' };
+    }
 
-    const assertionXml = assertionMatch[1];
+    const assertionXml = allAssertions[0];
     const sigBuf = Buffer.from(sigMatch[1].trim(), 'base64');
     const validSig = crypto.verify(
       'RSA-SHA256',
@@ -80,8 +84,22 @@ export class Saml2FederationAdapter {
     const groups = Array.from(assertionXml.matchAll(/<AttributeValue>([^<]+)<\/AttributeValue>/g)).map((m) => m[1]);
 
     if (issuer !== this.samlConfig.idpIssuer) return { ok: false, error: 'SAML_ISSUER_MISMATCH' };
-    if (!notOnOrAfter || Date.now() > Date.parse(notOnOrAfter)) return { ok: false, error: 'SAML_ASSERTION_EXPIRED' };
+    const expiresAtMs = notOnOrAfter ? Date.parse(notOnOrAfter) : NaN;
+    if (!notOnOrAfter || Number.isNaN(expiresAtMs) || Date.now() > expiresAtMs) {
+      return { ok: false, error: 'SAML_ASSERTION_EXPIRED' };
+    }
     if (!nameId) return { ok: false, error: 'SAML_MISSING_NAMEID' };
+
+    // Prevent SAML assertion replay within its validity window
+    const nowMs = Date.now();
+    for (const [k, exp] of this.consumedAssertions.entries()) {
+      if (nowMs > exp) this.consumedAssertions.delete(k);
+    }
+    const assertionHash = crypto.createHash('sha256').update(assertionXml, 'utf8').digest('hex');
+    if (this.consumedAssertions.has(assertionHash)) {
+      return { ok: false, error: 'SAML_ASSERTION_REPLAY' };
+    }
+    this.consumedAssertions.set(assertionHash, expiresAtMs);
 
     let mappedRole = null;
     for (const g of groups) {
@@ -130,6 +148,7 @@ export class LdapActiveDirectoryAdapter {
     this.config = config;
     this.ca = ca;
     this.audit = audit;
+    this.consumedAssertions = new Map(); // sha256(assertionXml) -> expiresAtMs
     // Optional local directory mirror / offline fallback for air-gapped testing
     this.localDirectory = new Map(); // dn -> { passwordHash, salt, name, role }
   }
@@ -198,7 +217,14 @@ export class LdapActiveDirectoryAdapter {
       if (!rec) return { ok: false, error: 'LDAP_USER_NOT_FOUND' };
       const checkHash = crypto.scryptSync(password, rec.salt, 32);
       const storedHash = Buffer.from(rec.hash, 'hex');
-      if (!crypto.timingSafeEqual(checkHash, storedHash)) {
+      let match = false;
+      try {
+        match = checkHash.length === storedHash.length && crypto.timingSafeEqual(checkHash, storedHash);
+      } finally {
+        checkHash.fill(0);
+        storedHash.fill(0);
+      }
+      if (!match) {
         return { ok: false, error: 'LDAP_INVALID_PASSWORD' };
       }
       userMeta = { name: rec.name, role: rec.role };

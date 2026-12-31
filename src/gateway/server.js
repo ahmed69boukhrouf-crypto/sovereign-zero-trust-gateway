@@ -131,9 +131,21 @@ export function createZeroTrustGateway(customConfig = {}) {
   });
   const adminSessions = new Map(); // cookieId -> { csrfToken, expiresAt }
 
+  function constantTimeEqual(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) return false;
+    const da = crypto.createHash('sha256').update(a, 'utf8').digest();
+    const db = crypto.createHash('sha256').update(b, 'utf8').digest();
+    try {
+      return crypto.timingSafeEqual(da, db);
+    } finally {
+      da.fill(0);
+      db.fill(0);
+    }
+  }
+
   function isAdminAuthorized(req) {
     const apiKey = req.headers['x-admin-key'];
-    if (apiKey && apiKey === config.adminApiKey) return true;
+    if (apiKey && constantTimeEqual(String(apiKey), String(config.adminApiKey))) return true;
 
     const cookies = parseCookies(req);
     const sid = cookies.zt_admin_sid;
@@ -145,7 +157,7 @@ export function createZeroTrustGateway(customConfig = {}) {
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const csrf = req.headers['x-csrf-token'];
-      if (!csrf || csrf !== sess.csrfToken) return false;
+      if (!csrf || !constantTimeEqual(String(csrf), String(sess.csrfToken))) return false;
     }
     return true;
   }
@@ -481,7 +493,7 @@ export function createZeroTrustGateway(customConfig = {}) {
           sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
           return;
         }
-        if (!body.adminKey || body.adminKey !== config.adminApiKey) {
+        if (!body.adminKey || !constantTimeEqual(String(body.adminKey), String(config.adminApiKey))) {
           sendJson(res, 401, { ok: false, error: 'INVALID_ADMIN_KEY' });
           return;
         }

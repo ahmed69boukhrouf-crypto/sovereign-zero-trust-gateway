@@ -26,18 +26,25 @@ export class SovereignHsmVault {
   _init() {
     if (this.vaultPath && fs.existsSync(this.vaultPath)) {
       const wrapped = JSON.parse(fs.readFileSync(this.vaultPath, 'utf8'));
-      const key = crypto.scryptSync(this.passphrase, Buffer.from(wrapped.salt, 'hex'), 32);
-      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(wrapped.iv, 'hex'));
-      decipher.setAuthTag(Buffer.from(wrapped.tag, 'hex'));
-      const plain = JSON.parse(
-        Buffer.concat([decipher.update(Buffer.from(wrapped.ciphertext, 'base64')), decipher.final()]).toString('utf8')
-      );
-      this.#activePrivateKey = crypto.createPrivateKey(plain.activePrivateKeyPem);
-      this.#activePublicKey = crypto.createPublicKey(this.#activePrivateKey);
-      this.#activeKeyId = plain.activeKeyId;
-      this.rotatedAt = plain.rotatedAt;
-      for (const [kid, pem] of Object.entries(plain.retiredPublicKeys || {})) {
-        this.#retiredPublicKeys.set(kid, crypto.createPublicKey(pem));
+      const kdfParams = wrapped.kdfParams || { N: 16384, r: 8, p: 1 };
+      const key = crypto.scryptSync(this.passphrase, Buffer.from(wrapped.salt, 'hex'), 32, kdfParams);
+      let plainBuf;
+      try {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(wrapped.iv, 'hex'));
+        if (wrapped.aad) decipher.setAAD(Buffer.from(wrapped.aad, 'utf8'));
+        decipher.setAuthTag(Buffer.from(wrapped.tag, 'hex'));
+        plainBuf = Buffer.concat([decipher.update(Buffer.from(wrapped.ciphertext, 'base64')), decipher.final()]);
+        const plain = JSON.parse(plainBuf.toString('utf8'));
+        this.#activePrivateKey = crypto.createPrivateKey(plain.activePrivateKeyPem);
+        this.#activePublicKey = crypto.createPublicKey(this.#activePrivateKey);
+        this.#activeKeyId = plain.activeKeyId;
+        this.rotatedAt = plain.rotatedAt;
+        for (const [kid, pem] of Object.entries(plain.retiredPublicKeys || {})) {
+          this.#retiredPublicKeys.set(kid, crypto.createPublicKey(pem));
+        }
+      } finally {
+        key.fill(0);
+        if (plainBuf) plainBuf.fill(0);
       }
       return;
     }
@@ -59,10 +66,19 @@ export class SovereignHsmVault {
     });
     const salt = crypto.randomBytes(16);
     const iv = crypto.randomBytes(12);
-    const key = crypto.scryptSync(this.passphrase, salt, 32);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const ciphertext = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
-    const tag = cipher.getAuthTag();
+    const kdfParams = { N: 16384, r: 8, p: 1 };
+    const aad = 'sovereign-hsm-v1';
+    const key = crypto.scryptSync(this.passphrase, salt, 32, kdfParams);
+    let ciphertext;
+    let tag;
+    try {
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+      cipher.setAAD(Buffer.from(aad, 'utf8'));
+      ciphertext = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+      tag = cipher.getAuthTag();
+    } finally {
+      key.fill(0);
+    }
     fs.writeFileSync(
       this.vaultPath,
       JSON.stringify(
@@ -70,6 +86,8 @@ export class SovereignHsmVault {
           mode: this.mode,
           alg: 'AES-256-GCM',
           kdf: 'scrypt',
+          kdfParams,
+          aad,
           salt: salt.toString('hex'),
           iv: iv.toString('hex'),
           tag: tag.toString('hex'),
@@ -78,7 +96,7 @@ export class SovereignHsmVault {
         null,
         2
       ),
-      'utf8'
+      { encoding: 'utf8', mode: 0o600 }
     );
   }
 
