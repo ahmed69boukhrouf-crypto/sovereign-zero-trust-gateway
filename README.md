@@ -4,6 +4,7 @@
 [![10-Vector Live Adversarial Gauntlet](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/gauntlet.yml/badge.svg)](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/gauntlet.yml)
 [![CodeQL Security Analysis](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/codeql.yml/badge.svg)](https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway/badge)](https://scorecard.dev/viewer/?uri=github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/19099/badge)](https://www.bestpractices.dev/projects/19099)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 An **Air-Gapped, 100% On-Premise Sovereign Zero-Trust Control Plane & High-Speed Go Data Plane** engineered to protect critical government, banking, and legacy infrastructure against modern cyberattacks (unpatched legacy systems, lateral movement, supply-chain/vendor breaches, phishing/session hijacking, and delayed detection).

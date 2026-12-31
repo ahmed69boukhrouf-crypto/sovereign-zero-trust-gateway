@@ -11,24 +11,24 @@ export class ThreatIntelEngine {
     this.kevSignatures = new Map(); // cveId -> { pattern: RegExp, description }
     this.lastSyncedAt = null;
 
-    // Built-in baseline CISA KEV high-priority signatures
+    // Built-in baseline CISA KEV high-priority signatures (pre-compiled static regexes)
     this.loadFeed({
       source: 'sovereign-baseline-kev',
       maliciousIps: ['198.51.100.66', '203.0.113.99'], // RFC 5737 test threat IoCs
       kevPatterns: [
         {
           cveId: 'CVE-2021-44228',
-          regex: '\\$\\{jndi:(ldap|rmi|dns)://',
+          matchSubstring: '${jndi:',
           description: 'Apache Log4Shell RCE',
         },
         {
           cveId: 'CVE-2024-3400',
-          regex: '/ssl-vpn/hipreport\\.esp',
+          matchSubstring: '/ssl-vpn/hipreport.esp',
           description: 'PAN-OS GlobalProtect Command Injection Probe',
         },
         {
           cveId: 'CVE-2023-46805',
-          regex: '/api/v1/totp/user-backup-code',
+          matchSubstring: '/api/v1/totp/user-backup-code',
           description: 'Ivanti Connect Secure Auth Bypass Probe',
         },
       ],
@@ -37,6 +37,7 @@ export class ThreatIntelEngine {
 
   /**
    * Load or merge a Threat Intelligence feed (from Admin API or offline air-gapped JSON file).
+   * Uses safe literal case-insensitive substring matching (immune to ReDoS / regex injection).
    */
   loadFeed({ source = 'custom-feed', maliciousIps = [], kevPatterns = [] } = {}) {
     const now = new Date().toISOString();
@@ -44,10 +45,11 @@ export class ThreatIntelEngine {
       this.blockedIps.set(String(ip).trim(), { source, reason: 'THREAT_INTEL_IOC', addedAt: now });
     }
     for (const kev of kevPatterns) {
-      if (!kev.cveId || !kev.regex) continue;
+      const needle = String(kev.matchSubstring || kev.regex || '').trim().toLowerCase();
+      if (!kev.cveId || !needle) continue;
       this.kevSignatures.set(kev.cveId, {
         cveId: kev.cveId,
-        pattern: new RegExp(kev.regex, 'i'),
+        needle,
         description: kev.description || kev.cveId,
         source,
       });
@@ -68,8 +70,9 @@ export class ThreatIntelEngine {
   }
 
   checkKevSignatures(urlAndBody) {
+    const hay = String(urlAndBody || '').toLowerCase();
     for (const kev of this.kevSignatures.values()) {
-      if (kev.pattern.test(urlAndBody)) {
+      if (hay.includes(kev.needle)) {
         return { blocked: true, cveId: kev.cveId, description: kev.description };
       }
     }

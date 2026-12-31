@@ -218,7 +218,8 @@ export class ZeroTrustTcpProxyManager {
     });
 
     const localPort = server.address().port;
-    const timer = setTimeout(() => this.closeTunnel(tunnelId, 'ttl_expired'), maxDurationMs);
+    const safeDurationMs = Math.min(Math.max(Number(maxDurationMs) || 15 * 60 * 1000, 1000), 60 * 60 * 1000);
+    const timer = setTimeout(() => this.closeTunnel(tunnelId, 'ttl_expired'), safeDurationMs);
     timer.unref();
 
     const meta = {

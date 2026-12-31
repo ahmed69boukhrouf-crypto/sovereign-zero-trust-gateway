@@ -84,6 +84,23 @@ const WAF_RULES = [
  * - Strips null bytes and inline SQL block comments (defeats obfuscated UNION SELECT)
  * - Collapses obfuscated whitespace
  */
+function stripBlockCommentsLinear(str) {
+  let out = '';
+  let i = 0;
+  while (i < str.length) {
+    const start = str.indexOf('/*', i);
+    if (start === -1) {
+      out += str.slice(i);
+      break;
+    }
+    out += str.slice(i, start);
+    const end = str.indexOf('*/', start + 2);
+    if (end === -1) break;
+    i = end + 2;
+  }
+  return out;
+}
+
 export function deepNormalize(input) {
   let s = String(input || '');
   for (let i = 0; i < 3; i++) {
@@ -95,10 +112,7 @@ export function deepNormalize(input) {
       break;
     }
   }
-  return s
-    .replace(/\x00/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/[\r\n\t]+/g, ' ');
+  return stripBlockCommentsLinear(s.replace(/\x00/g, '')).replace(/[\r\n\t]+/g, ' ');
 }
 
 export class VirtualPatchingWaf {
