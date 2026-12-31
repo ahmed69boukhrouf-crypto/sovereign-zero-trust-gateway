@@ -2,6 +2,19 @@
 
 All notable changes to **Sovereign Zero-Trust & Auto Kill-Switch Gateway** are documented in this file.
 
+## [1.5.1] - 2026-12-31
+### Security & Supply-Chain Hardening
+- **5-Wave Global Security & Cryptographic Audit (`reports/GLOBAL_5WAVE_AUDIT_REPORT.md`):**
+  - Constant-time admin API key & CSRF comparison (`SHA-256` + `crypto.timingSafeEqual`), AEAD domain-separated AAD (`sovereign-ca-v1`, `sovereign-hsm-v1`), `Buffer` zeroization, and `0o600` private key permissions.
+  - OIDC `RS256 -> HS256` downgrade block, token replay protection, SAML 2.0 `groups`-scoped extraction & XSW/replay defense, and strict ASN.1 BER LDAP BindResponse validation.
+  - Unauthenticated LDAP SSRF rejection (`403 LDAP_HOST_NOT_ALLOWED`), server-enforced `webauthnOrigin`, DLP compression-bypass prevention (`accept-encoding: identity`), and bounded in-memory maps.
+  - WAF anti-bypass fixes (unclosed `/*`, `UNION/**/SELECT`, allowlist traversal), K8s Guard path normalization & RBAC/secrets blocking, split-TCP SQL/SSH/MongoDB rolling buffer, and Go Data Plane IPv6 + `%ZZ` + constant-time SSH hardening.
+  - Non-root `Dockerfile` (`USER 1000:1000`), hardened `docker-compose.ha.yml`, and Kubernetes Helm Chart alignment (`ztTls` upstream scheme, probes, `capabilities.drop: ["ALL"]`).
+  - Added regression test suite (`test/security-hardening.test.js`, 7/7 suites PASS).
+- **OpenSSF Scorecard Supply-Chain Hygiene:**
+  - Pinned all GitHub Actions across `ci.yml`, `gauntlet.yml`, `codeql.yml`, and `scorecard.yml` to immutable 40-character commit SHAs with `persist-credentials: false` and least-privilege top-level `permissions: { contents: read }`.
+  - Added explicit `files` whitelist, `license`, `repository`, and `keywords` in `package.json` and synchronized `v1.5.1` across `package.json`, Helm `Chart.yaml`, and `ztctl`.
+
 ## [1.5.0] - 2026-12-31
 ### Added
 - **Human-Factor & Insider-Threat Defense Engine (`src/security/human-defense.js`):**

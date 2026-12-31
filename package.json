@@ -1,12 +1,35 @@
 {
   "name": "sovereign-zero-trust-gateway",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Sovereign On-Premise Zero-Trust & Auto Kill-Switch Control Plane",
+  "license": "MIT",
   "type": "module",
   "main": "src/index.js",
   "bin": {
     "ztctl": "./bin/ztctl.js"
   },
+  "files": [
+    "src/",
+    "bin/",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway.git"
+  },
+  "keywords": [
+    "zero-trust",
+    "security",
+    "waf",
+    "ssh-bastion",
+    "on-premise",
+    "air-gapped",
+    "oidc",
+    "saml",
+    "ldap"
+  ],
   "scripts": {
     "start": "node src/index.js",
     "start:cluster": "node src/cluster.js",
