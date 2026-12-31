@@ -68,11 +68,17 @@ export class PolicyEngine {
 
   /**
    * Approve or deny a pending JIT request.
+   * Enforces No Self-Approval and optional Four-Eyes (Dual-Control) for critical services.
    */
   decideJitRequest(requestId, { approve, decidedBy = 'admin', durationMsOverride = null }) {
     const req = this.jitRequests.get(requestId);
     if (!req) return { ok: false, error: 'JIT_REQUEST_NOT_FOUND' };
-    if (req.status !== 'pending') return { ok: false, error: 'JIT_ALREADY_DECIDED' };
+    if (req.status !== 'pending' && req.status !== 'pending_second_approval') {
+      return { ok: false, error: 'JIT_ALREADY_DECIDED' };
+    }
+    if (approve && decidedBy === req.identityId) {
+      return { ok: false, error: 'SELF_APPROVAL_FORBIDDEN' };
+    }
 
     if (!approve) {
       req.status = 'denied';
@@ -82,10 +88,27 @@ export class PolicyEngine {
       return { ok: true, request: req };
     }
 
+    const service = this.config.services[req.serviceId];
+    const requireDual = Boolean(this.config.requireDualControlForCritical && service?.tier === 'critical');
+
+    if (requireDual && req.status === 'pending') {
+      req.status = 'pending_second_approval';
+      req.firstApprovedBy = decidedBy;
+      req.firstApprovedAt = new Date().toISOString();
+      if (this.store) this.store.saveJitRequest(req);
+      return { ok: true, request: req, awaitingSecondApprover: true };
+    }
+
+    if (requireDual && req.status === 'pending_second_approval') {
+      if (decidedBy === req.firstApprovedBy) {
+        return { ok: false, error: 'DUAL_CONTROL_REQUIRES_SECOND_ADMIN' };
+      }
+    }
+
     const now = Date.now();
     const durationMs = durationMsOverride ?? req.durationMinutes * 60 * 1000;
     req.status = 'approved';
-    req.approvedBy = decidedBy;
+    req.approvedBy = req.firstApprovedBy ? `${req.firstApprovedBy},${decidedBy}` : decidedBy;
     req.approvedAt = new Date(now).toISOString();
     req.expiresAtMs = now + durationMs;
     req.expiresAt = new Date(req.expiresAtMs).toISOString();

@@ -1,6 +1,6 @@
 {
   "name": "sovereign-zero-trust-gateway",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Sovereign On-Premise Zero-Trust & Auto Kill-Switch Control Plane",
   "type": "module",
   "main": "src/index.js",
@@ -13,7 +13,7 @@
     "setup": "node scripts/setup-cli.js",
     "ztctl": "node bin/ztctl.js",
     "demo-legacy": "node src/legacy/demo-service.js",
-    "test": "node --test test/gateway.test.js test/enterprise.test.js test/enterprise-ha.test.js test/v13.test.js test/v14.test.js",
+    "test": "node --test test/gateway.test.js test/enterprise.test.js test/enterprise-ha.test.js test/v13.test.js test/v14.test.js test/v15.test.js",
     "demo:lab": "node scripts/demo-lab.js",
     "security:redteam": "node scripts/red-team.js",
     "test:gauntlet": "node scripts/adversarial-gauntlet.js",

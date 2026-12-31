@@ -13,6 +13,7 @@ import { AnomalyAndKillSwitchEngine } from '../security/anomaly.js';
 import { KubernetesApiGuard } from '../security/k8s-guard.js';
 import { ThreatIntelEngine } from '../security/threat-intel.js';
 import { RealTimeAlertNotifier } from '../security/notifier.js';
+import { HumanFactorDefenseEngine } from '../security/human-defense.js';
 import { TamperEvidentAuditLogger } from '../audit/logger.js';
 import { SovereignStore } from '../storage/db.js';
 import { PostgresSovereignStore } from '../storage/pg-store.js';
@@ -113,6 +114,7 @@ export function createZeroTrustGateway(customConfig = {}) {
   const waf = new VirtualPatchingWaf(config);
   const k8sGuard = new KubernetesApiGuard();
   const threatIntel = new ThreatIntelEngine();
+  const humanDefense = new HumanFactorDefenseEngine(config);
   const notifier = new RealTimeAlertNotifier({ webhookUrl: config.alertWebhookUrl });
   const anomaly = new AnomalyAndKillSwitchEngine({ config, ca, policy, audit, store, notifier });
   const tcpProxy = new ZeroTrustTcpProxyManager({ audit, store });
@@ -170,6 +172,54 @@ export function createZeroTrustGateway(customConfig = {}) {
         },
       },
       (proxyRes) => {
+        const contentType = String(proxyRes.headers['content-type'] || '');
+        const isTextOrJson = /json|text|xml|javascript/i.test(contentType);
+
+        if (humanDefense.enableDlp && isTextOrJson) {
+          const chunks = [];
+          let totalBytes = 0;
+          proxyRes.on('data', (c) => {
+            totalBytes += c.length;
+            if (totalBytes <= humanDefense.maxResponseBytes) chunks.push(c);
+          });
+          proxyRes.on('end', () => {
+            if (totalBytes > humanDefense.maxResponseBytes) {
+              audit.log({
+                eventType: 'DLP_BULK_EXFILTRATION_BLOCKED',
+                severity: 'critical',
+                identityId: identity.sub,
+                sessionId: identity.sid,
+                serviceId: service.id,
+                outcome: 'BLOCKED',
+                details: { totalBytes, cap: humanDefense.maxResponseBytes },
+              });
+              sendJson(res, 403, { ok: false, error: 'DLP_BULK_EXPORT_BLOCKED' });
+              return;
+            }
+            const rawText = Buffer.concat(chunks).toString('utf8');
+            const { text: cleanText, redactedCount } = humanDefense.redactPayload(rawText);
+            if (redactedCount > 0) {
+              audit.log({
+                eventType: 'DLP_PII_MASKED',
+                severity: 'medium',
+                identityId: identity.sub,
+                sessionId: identity.sid,
+                serviceId: service.id,
+                outcome: 'REDACTED',
+                details: { redactedCount },
+              });
+            }
+            const outBuf = Buffer.from(cleanText, 'utf8');
+            const headers = { ...proxyRes.headers, 'x-protected-by': 'Sovereign-Zero-Trust-Gateway' };
+            delete headers['content-length'];
+            delete headers['transfer-encoding'];
+            if (redactedCount > 0) headers['x-zt-dlp-redacted'] = String(redactedCount);
+            res.writeHead(proxyRes.statusCode || 502, { ...headers, 'content-length': outBuf.length });
+            res.end(outBuf);
+          });
+          return;
+        }
+
         res.writeHead(proxyRes.statusCode || 502, {
           ...proxyRes.headers,
           'x-protected-by': 'Sovereign-Zero-Trust-Gateway',
@@ -721,7 +771,7 @@ export function createZeroTrustGateway(customConfig = {}) {
           outcome: result.ok ? result.request.status.toUpperCase() : result.error,
           details: { requestId: body.requestId, approve: Boolean(body.approve) },
         });
-        sendJson(res, result.ok ? 200 : 404, result);
+        sendJson(res, result.ok ? 200 : result.error === 'JIT_REQUEST_NOT_FOUND' ? 404 : 403, result);
         return;
       }
 
@@ -858,6 +908,57 @@ export function createZeroTrustGateway(customConfig = {}) {
 
     const identity = auth.payload;
 
+    // 4a-bis. Human-Factor Defenses: Device Posture, Impossible Travel, & Canary Honeytoken Trap
+    const posture = humanDefense.checkDevicePosture(req.headers['x-device-posture']);
+    if (!posture.compliant) {
+      audit.log({
+        eventType: 'DEVICE_POSTURE_DENIED',
+        severity: 'high',
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        serviceId: service.id,
+        outcome: posture.reason,
+      });
+      sendJson(res, 403, { ok: false, error: posture.reason });
+      return;
+    }
+
+    const travel = humanDefense.checkImpossibleTravel(identity.sub, req.headers['x-geo-country']);
+    if (travel.impossible) {
+      const sig = anomaly.recordSignal({
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        signalType: 'IMPOSSIBLE_TRAVEL_DETECTED',
+        points: travel.riskPoints,
+        severity: 'critical',
+        details: travel,
+      });
+      sendJson(res, 403, {
+        ok: false,
+        error: 'IMPOSSIBLE_TRAVEL_DETECTED',
+        killSwitchTriggered: sig.killSwitchTriggered,
+      });
+      return;
+    }
+
+    const canary = humanDefense.checkCanaryTrap(pathname);
+    if (canary.triggered) {
+      const sig = anomaly.recordSignal({
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        signalType: 'CANARY_HONEYTOKEN_TRIGGERED',
+        points: canary.riskPoints,
+        severity: 'critical',
+        details: { matchedPath: canary.matchedPath, serviceId: service.id },
+      });
+      sendJson(res, 403, {
+        ok: false,
+        error: 'CANARY_HONEYTOKEN_TRIGGERED',
+        killSwitchTriggered: sig.killSwitchTriggered,
+      });
+      return;
+    }
+
     // 4b. Rate Limiting (Phase 3)
     const rl = waf.checkRateLimit(identity.sid);
     if (!rl.allowed) {
@@ -960,7 +1061,11 @@ export function createZeroTrustGateway(customConfig = {}) {
           details: { serviceId: service.id, reason: decision.reason },
         });
       }
-      sendJson(res, 403, { ok: false, error: decision.reason });
+      const hint =
+        decision.reason === 'JIT_GRANT_REQUIRED'
+          ? `Run: ztctl jit --service ${service.id} --minutes 15 --reason "business justification"`
+          : undefined;
+      sendJson(res, 403, { ok: false, error: decision.reason, ...(hint ? { hint } : {}) });
       return;
     }
 
@@ -1050,6 +1155,7 @@ export function createZeroTrustGateway(customConfig = {}) {
     waf,
     k8sGuard,
     threatIntel,
+    humanDefense,
     notifier,
     anomaly,
     audit,
