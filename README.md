@@ -64,7 +64,7 @@ npm run package:offline
 
 ## Sovereign Regulatory Alignment (`CNDP Law 09-08` • `DGSSI` • `NIS2` • `GDPR`)
 
-| Framework | Requirement | How Sovereign Zero-Trust Gateway (`v1.4.0`) Delivers |
+| Framework | Requirement | How Sovereign Zero-Trust Gateway (`v1.5.0`) Delivers |
 |---|---|---|
 | **Morocco `CNDP (Law 09-08)`** | Data sovereignty & strict personal data residency | `100% On-Premise / Air-Gapped` — zero keys, sessions, or traffic routed through foreign clouds |
 | **Morocco `DGSSI`** | Privileged access control, network isolation & auditability | Isolated Management Plane (`ZT_ADMIN_PORT`), `JIT` access, `SSH-2.0` / `TLS SQL` / `MongoDB` / `K8s` guards, `SHA-256` audit chain |
@@ -76,10 +76,13 @@ npm run package:offline
 
 | Edition | Target | Included |
 |---|---|---|
-| **Community (`MIT` — Free)** | Labs, SMEs, Developers | Full Open-Source Control Plane, Go Data Plane, SSH-2.0 Bastion, TLS SQL Guard, K8s Guard, Air-Gapped Offline Bundle |
+| **Community (`MIT` — Free)** | Labs, SMEs, Developers | Full Open-Source Control Plane, Go Data Plane, SSH-2.0 Bastion, TLS SQL Guard, K8s Guard, Inline DLP & Canary Traps, Air-Gapped Offline Bundle |
+| **Done-For-You Deployment (`48h–72h`)** | Startups, SMEs, DevOps Teams | Turnkey on-premise setup (`Docker` / `Linux` / `K8s`), `SSH/PostgreSQL` Bastion, `WAF` hardening, `OIDC/SAML/LDAP` SSO integration & handover runbook |
 | **Enterprise Sovereign (`Annual License`)** | Banks, Government, Mid/Large Enterprises | Multi-Node HA Deployment (`PostgreSQL`/`Redis`/`K8s Helm`), Custom `AD/SAML/HSM` Integration, `SLA` Support, & Dedicated Onboarding |
 | **Channel Partner / Reseller** | Cybersecurity & IT Integrators | White-label / co-branded deployment for client portfolios (`25%–30%` partner margin) + RFP Technical Support |
 
-**Contact for Free 14-Day Zero-Risk Pilot, Enterprise Licensing, or Reseller Partnership:**  
-`ahmed69boukhrouf@gmail.com` • Live Simulator: https://ahmed69boukhrouf-crypto.github.io/sovereign-zero-trust-gateway/
+**Book a 48-Hour On-Premise Deployment, Free 14-Day Pilot, or Enterprise License:**  
+`ahmed69boukhrouf@gmail.com` • Live Simulator: https://ahmed69boukhrouf-crypto.github.io/sovereign-zero-trust-gateway/ • Pitch Deck: https://ahmed69boukhrouf-crypto.github.io/sovereign-zero-trust-gateway/deck.html
+
+<sub>*Open-source software is provided under the MIT License (`AS IS`, without warranty). Paid engagements cover engineering deployment, integration, and configuration consulting services.*</sub>
 
