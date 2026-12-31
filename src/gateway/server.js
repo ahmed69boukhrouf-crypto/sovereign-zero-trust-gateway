@@ -442,7 +442,16 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
       try {
         const html = fs.readFileSync(DASHBOARD_HTML_PATH, 'utf8');
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+          'Permissions-Policy': 'geolocation=(), camera=(), microphone=()',
+          'Cross-Origin-Opener-Policy': 'same-origin',
+          'Cross-Origin-Resource-Policy': 'same-origin',
+          'Cache-Control': 'no-store',
+        });
         res.end(html);
       } catch {
         sendJson(res, 500, { ok: false, error: 'DASHBOARD_NOT_FOUND' });

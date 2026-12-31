@@ -51,14 +51,14 @@ spec:
             httpGet:
               path: /health
               port: {{ .Values.service.controlPlanePort }}
-              scheme: {{ if eq .Values.env.ztTls "true" }}HTTPS{{ else }}HTTP{{ end }}
+              scheme: {{ if eq (toString .Values.env.ztTls) "true" }}HTTPS{{ else }}HTTP{{ end }}
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
               path: /health
               port: {{ .Values.service.controlPlanePort }}
-              scheme: {{ if eq .Values.env.ztTls "true" }}HTTPS{{ else }}HTTP{{ end }}
+              scheme: {{ if eq (toString .Values.env.ztTls) "true" }}HTTPS{{ else }}HTTP{{ end }}
             initialDelaySeconds: 5
             periodSeconds: 10
           securityContext:
@@ -79,7 +79,7 @@ spec:
             - name: ZT_GO_ADDR
               value: "0.0.0.0:{{ .Values.service.goDataPlanePort }}"
             - name: ZT_UPSTREAM
-              value: "{{ if eq .Values.env.ztTls "true" }}https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.controlPlanePort }}"
+              value: "{{ if eq (toString .Values.env.ztTls) "true" }}https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.controlPlanePort }}"
             - name: ZT_SSH_BASTION_ADDR
               value: "0.0.0.0:{{ .Values.service.sshBastionPort }}"
           livenessProbe:
