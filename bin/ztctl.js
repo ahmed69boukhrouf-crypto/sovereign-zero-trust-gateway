@@ -145,7 +145,8 @@ Commands:
         protocol: flags.protocol || 'ssh-bastion',
         targetHost,
         targetPort: Number(portStr),
-        useTls: Boolean(flags.tls),
+        useTls: Boolean(flags.tls || flags['pg-ssl']),
+        pgSslHandshake: Boolean(flags['pg-ssl']),
       }),
     });
     const data = await res.json();

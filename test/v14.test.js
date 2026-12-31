@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import tls from 'node:tls';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createZeroTrustGateway } from '../src/gateway/server.js';
@@ -143,4 +144,62 @@ test('v1.4.0 Upgrades: ztctl CLI, MongoDB/NoSQL Guard, & Isolated Management Pla
     loginOut.sessionId,
   ]);
   assert.equal(killOut.ok, true);
+
+  // 6. Real-World Anti-Bypass Normalization (Double URL Encoding & SQL comment obfuscation) + Monitor/Allowlist Mode
+  const { VirtualPatchingWaf } = await import('../src/security/waf.js');
+  const strictWaf = new VirtualPatchingWaf({
+    rateLimit: { windowMs: 10000, maxRequests: 100 },
+    wafMode: 'block',
+    wafAllowlistPaths: ['/svc/portal/notes'],
+  });
+  assert.equal(strictWaf.inspectRequest({ url: "/svc/portal?q=1' UN/**/ION SE/**/LECT * FROM users--" }).blocked, true);
+  assert.equal(strictWaf.inspectRequest({ url: '/svc/portal?f=%252e%252e%252fetc/passwd' }).blocked, true);
+  assert.equal(strictWaf.inspectRequest({ url: "/svc/portal/notes?text=select * from docs" }).blocked, false);
+
+  const monitorWaf = new VirtualPatchingWaf({
+    rateLimit: { windowMs: 10000, maxRequests: 100 },
+    wafMode: 'monitor',
+  });
+  const monRes = monitorWaf.inspectRequest({ url: "/svc/portal?q=1' OR 1=1--" });
+  assert.equal(monRes.blocked, false);
+  assert.equal(monRes.monitored, true);
+
+  // 7. Real PostgreSQL 8-byte SSLRequest -> 'S' -> TLS Upgrade -> SQL Guard blocks DROP TABLE
+  const pgTlsTun = await runZtctl([
+    'tunnel',
+    '--url',
+    adminUrl,
+    '--admin-key',
+    adminKey,
+    '--protocol',
+    'postgres',
+    '--target',
+    `127.0.0.1:${mongoPort}`,
+    '--pg-ssl',
+  ]);
+  assert.equal(pgTlsTun.ok, true);
+
+  const pgSslResp = await new Promise((resolve, reject) => {
+    const raw = net.createConnection({ host: pgTlsTun.tunnel.localHost, port: pgTlsTun.tunnel.localPort }, () => {
+      // Send standard PostgreSQL SSLRequest 8-byte packet
+      raw.write(Buffer.from([0x00, 0x00, 0x00, 0x08, 0x04, 0xd2, 0x16, 0x2f]));
+    });
+    raw.once('data', (byte) => {
+      assert.equal(byte.toString('utf8'), 'S');
+      const secure = tls.connect({ socket: raw, rejectUnauthorized: false }, () => {
+        secure.write('DROP TABLE citizens;\n');
+      });
+      let out = '';
+      secure.on('data', (d) => {
+        out += d.toString('utf8');
+        if (out.includes('SQL-GUARD-DROP')) {
+          secure.end();
+          resolve(out);
+        }
+      });
+      secure.on('error', reject);
+    });
+    raw.on('error', reject);
+  });
+  assert.match(pgSslResp, /SQL-GUARD-DROP/);
 });

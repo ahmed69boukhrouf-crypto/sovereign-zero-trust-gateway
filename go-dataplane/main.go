@@ -103,14 +103,27 @@ func (rl *rateLimiter) allow(key string) bool {
 	return len(kept) <= rl.limit
 }
 
-func inspectWAF(rawURL, ua string) *wafRule {
-	decoded, err := url.QueryUnescape(rawURL)
-	if err != nil {
-		decoded = rawURL
+var sqlCommentRe = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+
+func deepNormalize(s string) string {
+	out := s
+	for i := 0; i < 3; i++ {
+		dec, err := url.QueryUnescape(out)
+		if err != nil || dec == out {
+			break
+		}
+		out = dec
 	}
+	out = strings.ReplaceAll(out, "\x00", "")
+	out = sqlCommentRe.ReplaceAllString(out, "")
+	return out
+}
+
+func inspectWAF(rawURL, ua string) *wafRule {
+	norm := deepNormalize(rawURL)
 	for i := range wafRules {
 		r := &wafRules[i]
-		if r.Pattern.MatchString(rawURL) || r.Pattern.MatchString(decoded) || r.Pattern.MatchString(ua) {
+		if r.Pattern.MatchString(rawURL) || r.Pattern.MatchString(norm) || r.Pattern.MatchString(ua) {
 			return r
 		}
 	}

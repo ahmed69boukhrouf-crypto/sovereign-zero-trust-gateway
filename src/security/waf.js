@@ -78,10 +78,35 @@ const WAF_RULES = [
   },
 ];
 
+/**
+ * Deep Anti-Bypass Normalization:
+ * - Iteratively URL-decodes up to 3 rounds (defeats double/triple encoding like %252e%252e%252f)
+ * - Strips null bytes and inline SQL block comments (defeats obfuscated UNION SELECT)
+ * - Collapses obfuscated whitespace
+ */
+export function deepNormalize(input) {
+  let s = String(input || '');
+  for (let i = 0; i < 3; i++) {
+    try {
+      const dec = decodeURIComponent(s);
+      if (dec === s) break;
+      s = dec;
+    } catch {
+      break;
+    }
+  }
+  return s
+    .replace(/\x00/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/[\r\n\t]+/g, ' ');
+}
+
 export class VirtualPatchingWaf {
   constructor(config) {
     this.windowMs = config.rateLimit.windowMs;
     this.maxRequests = config.rateLimit.maxRequests;
+    this.mode = config.wafMode || process.env.ZT_WAF_MODE || 'block'; // 'block' | 'monitor'
+    this.allowlistPaths = Array.isArray(config.wafAllowlistPaths) ? config.wafAllowlistPaths : [];
     this.buckets = new Map(); // key -> array of timestamps
   }
 
@@ -108,14 +133,16 @@ export class VirtualPatchingWaf {
 
   /**
    * Inspect URL, query string, headers, and body against virtual-patching WAF signatures.
+   * Supports `monitor` (dry-run) mode and `wafAllowlistPaths` to prevent false positives.
    */
   inspectRequest({ url, headers = {}, body = '' }) {
-    let decodedUrl = url;
-    try {
-      decodedUrl = decodeURIComponent(url);
-    } catch {
-      // Keep raw URL if malformed percent-encoding
+    const pathname = String(url || '').split('?')[0];
+    if (this.allowlistPaths.some((prefix) => pathname.startsWith(prefix))) {
+      return { blocked: false, allowlisted: true, riskPoints: 0 };
     }
+
+    const normalizedUrl = deepNormalize(url);
+    const normalizedBody = deepNormalize(body);
 
     const suspiciousHeaders = [
       headers['x-forwarded-host'] || '',
@@ -125,17 +152,30 @@ export class VirtualPatchingWaf {
 
     const targets = [
       { source: 'url', value: url },
-      { source: 'decoded_url', value: decodedUrl },
+      { source: 'normalized_url', value: normalizedUrl },
       { source: 'headers', value: suspiciousHeaders },
       { source: 'body', value: body },
+      { source: 'normalized_body', value: normalizedBody },
     ];
 
     for (const target of targets) {
       if (!target.value) continue;
       for (const rule of WAF_RULES) {
         if (rule.pattern.test(target.value)) {
+          if (this.mode === 'monitor') {
+            return {
+              blocked: false,
+              monitored: true,
+              ruleId: rule.id,
+              category: rule.category,
+              severity: rule.severity,
+              riskPoints: 0,
+              matchedIn: target.source,
+            };
+          }
           return {
             blocked: true,
+            monitored: false,
             ruleId: rule.id,
             category: rule.category,
             severity: rule.severity,
@@ -146,6 +186,6 @@ export class VirtualPatchingWaf {
       }
     }
 
-    return { blocked: false, riskPoints: 0 };
+    return { blocked: false, monitored: false, riskPoints: 0 };
   }
 }

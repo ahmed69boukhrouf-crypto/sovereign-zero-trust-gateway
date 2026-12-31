@@ -50,6 +50,7 @@ export class ZeroTrustTcpProxyManager {
     targetHost,
     targetPort,
     useTls = false,
+    pgSslHandshake = false,
     maxDurationMs = 15 * 60 * 1000,
   }) {
     const tunnelId = `tun_${crypto.randomBytes(6).toString('hex')}`;
@@ -181,7 +182,30 @@ export class ZeroTrustTcpProxyManager {
     };
 
     let server;
-    if (useTls) {
+    if (useTls && pgSslHandshake) {
+      const { keyPem, certPem } = generateSelfSignedTlsCert({ commonName: 'localhost' });
+      const PG_SSL_REQUEST = Buffer.from([0x00, 0x00, 0x00, 0x08, 0x04, 0xd2, 0x16, 0x2f]);
+
+      // Real PostgreSQL SSLRequest 8-byte handshake -> reply 'S' -> upgrade socket to TLS
+      server = net.createServer((rawSocket) => {
+        rawSocket.on('error', () => {});
+        rawSocket.once('data', (firstChunk) => {
+          if (firstChunk.length >= 8 && firstChunk.subarray(0, 8).equals(PG_SSL_REQUEST)) {
+            rawSocket.write('S');
+            const tlsSock = new tls.TLSSocket(rawSocket, {
+              isServer: true,
+              key: keyPem,
+              cert: certPem,
+              minVersion: 'TLSv1.2',
+            });
+            tlsSock.on('error', () => {});
+            onClientConnection(tlsSock);
+          } else {
+            rawSocket.end('N');
+          }
+        });
+      });
+    } else if (useTls) {
       const { keyPem, certPem } = generateSelfSignedTlsCert({ commonName: 'localhost' });
       server = tls.createServer({ key: keyPem, cert: certPem, minVersion: 'TLSv1.2' }, onClientConnection);
     } else {

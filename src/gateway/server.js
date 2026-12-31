@@ -543,6 +543,7 @@ export function createZeroTrustGateway(customConfig = {}) {
           targetHost: body.targetHost,
           targetPort: Number(body.targetPort),
           useTls: Boolean(body.useTls),
+          pgSslHandshake: Boolean(body.pgSslHandshake),
           maxDurationMs: body.maxDurationMs || 15 * 60 * 1000,
         });
         sendJson(res, 201, { ok: true, tunnel });
@@ -898,6 +899,17 @@ export function createZeroTrustGateway(customConfig = {}) {
 
     // 4c. Virtual Patching WAF Inspection (Phase 3)
     const wafResult = waf.inspectRequest({ url: req.url, headers: req.headers, body: rawBody });
+    if (wafResult.monitored) {
+      audit.log({
+        eventType: 'WAF_MONITOR_DETECTED',
+        severity: 'medium',
+        identityId: identity.sub,
+        sessionId: identity.sid,
+        serviceId: service.id,
+        outcome: 'MONITORED_ALLOWED',
+        details: { ruleId: wafResult.ruleId, category: wafResult.category, matchedIn: wafResult.matchedIn },
+      });
+    }
     if (wafResult.blocked) {
       const sig = anomaly.recordSignal({
         identityId: identity.sub,
