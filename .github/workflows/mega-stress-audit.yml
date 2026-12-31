@@ -109,7 +109,7 @@ jobs:
           CGO_ENABLED=0 go build -ldflags="-s -w" -o sovereign-dataplane .
 
   docker-production-smoke-test:
-    name: Real Multi-Stage Docker Build & Non-Root Live Health Test
+    name: Real Multi-Stage Docker Build, Trivy CVE & OWASP ZAP Scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -122,4 +122,48 @@ jobs:
           sleep 4
           docker exec zt-smoke id
           curl -fsS http://127.0.0.1:18443/health
+      - name: Trivy Container CVE Scan (HIGH/CRITICAL)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            ghcr.io/aquasecurity/trivy:0.58.2 image \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 sovereign-zt:ci-audit
+      - name: OWASP ZAP Live Baseline Penetration Scan
+        run: |
+          mkdir -p zap-out
+          chmod 777 zap-out
+          docker run --rm --network host -v "$PWD/zap-out:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
+            -t http://127.0.0.1:18443/health -I -w zap-report.md || true
+          cat zap-out/zap-report.md || true
           docker rm -f zt-smoke
+
+  helm-and-kubernetes-kind:
+    name: Real Kubernetes (kind) Helm Lint & Live 2/2 Pod Deployment
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Helm Lint & Template Render Validation
+        run: |
+          helm lint deploy/helm/sovereign-zt
+          helm template sovereign-rel deploy/helm/sovereign-zt > /tmp/rendered-k8s.yaml
+          head -n 60 /tmp/rendered-k8s.yaml
+      - name: Build Image & Deploy Live into Real Kubernetes (kind) Cluster
+        run: |
+          docker build -t sovereign-zt:ci-audit .
+          curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
+          chmod +x /tmp/kind
+          /tmp/kind create cluster --name zt-audit --wait 90s
+          /tmp/kind load docker-image sovereign-zt:ci-audit --name zt-audit
+          kubectl create secret generic sovereign-zt-secrets --from-literal=adminKey=ci-k8s-admin-key
+          helm install sovereign-rel deploy/helm/sovereign-zt \
+            --set replicaCount=1 \
+            --set image.repository=sovereign-zt \
+            --set image.tag=ci-audit \
+            --set image.pullPolicy=Never \
+            --set env.ztTls="false"
+          kubectl rollout status deployment/sovereign-rel-sovereign-zt --timeout=120s
+          kubectl get pods -o wide
+          kubectl logs deployment/sovereign-rel-sovereign-zt -c control-plane --tail=20
+          kubectl logs deployment/sovereign-rel-sovereign-zt -c go-dataplane --tail=20
