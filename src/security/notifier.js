@@ -12,6 +12,16 @@ export class RealTimeAlertNotifier {
   async notifyCritical(alert) {
     if (!this.webhookUrl) return { sent: false, reason: 'NO_WEBHOOK_CONFIGURED' };
 
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(this.webhookUrl);
+    } catch {
+      return { sent: false, reason: 'INVALID_WEBHOOK_URL' };
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return { sent: false, reason: 'INVALID_WEBHOOK_SCHEME' };
+    }
+
     const payload = {
       text: `[Sovereign Zero-Trust CRITICAL] ${alert.signalType} | identity=${alert.identityId || 'anon'} | risk=${alert.riskScore}/100 | autoContained=${Boolean(alert.autoContained)}`,
       alert,
@@ -23,8 +33,9 @@ export class RealTimeAlertNotifier {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
       });
-      this.sentCount++;
+      if (res.ok) this.sentCount++;
       return { sent: res.ok, status: res.status };
     } catch (err) {
       return { sent: false, error: err.message };

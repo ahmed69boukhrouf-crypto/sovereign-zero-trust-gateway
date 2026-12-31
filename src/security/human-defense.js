@@ -27,9 +27,19 @@ export class HumanFactorDefenseEngine {
    * 1. Canary Honeytoken Trap: triggers instant containment if any account probes decoy secrets/backups.
    */
   checkCanaryTrap(pathname) {
+    let decoded = String(pathname || '');
+    for (let i = 0; i < 3; i++) {
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch {
+        break;
+      }
+    }
     for (const re of CANARY_PATHS) {
-      if (re.test(pathname)) {
-        return { triggered: true, matchedPath: pathname, riskPoints: 100 };
+      if (re.test(decoded)) {
+        return { triggered: true, matchedPath: decoded, riskPoints: 100 };
       }
     }
     return { triggered: false, riskPoints: 0 };
@@ -61,7 +71,6 @@ export class HumanFactorDefenseEngine {
 
     const now = Date.now();
     const prev = this.lastLocation.get(identityId);
-    this.lastLocation.set(identityId, { country, ts: now });
 
     if (prev && prev.country !== country && now - prev.ts < this.impossibleTravelWindowMs) {
       return {
@@ -72,6 +81,12 @@ export class HumanFactorDefenseEngine {
         riskPoints: 85,
       };
     }
+
+    if (!this.lastLocation.has(identityId) && this.lastLocation.size >= 5000) {
+      const oldestKey = this.lastLocation.keys().next().value;
+      if (oldestKey !== undefined) this.lastLocation.delete(oldestKey);
+    }
+    this.lastLocation.set(identityId, { country, ts: now });
     return { impossible: false };
   }
 
@@ -84,9 +99,9 @@ export class HumanFactorDefenseEngine {
     let out = text;
 
     // Credit Card numbers (16 digits with optional spaces/dashes) -> ****-****-****-LAST4
-    out = out.replace(/\b(?:\d[ -]*?){12}(\d{4})\b/g, (_, last4) => {
+    out = out.replace(/\b\d{4}(?:[ -]?\d{4}){3}\b/g, (match) => {
       count++;
-      return `****-****-****-${last4}`;
+      return `****-****-****-${match.slice(-4)}`;
     });
 
     // API Keys / Bearer tokens / AWS-style keys

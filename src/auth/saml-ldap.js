@@ -79,11 +79,21 @@ export class Saml2FederationAdapter {
     if (!validSig) return { ok: false, error: 'INVALID_SAML_SIGNATURE' };
 
     const issuer = (assertionXml.match(/Issuer="([^"]+)"/) || [])[1];
+    const notBefore = (assertionXml.match(/NotBefore="([^"]+)"/) || [])[1];
     const notOnOrAfter = (assertionXml.match(/NotOnOrAfter="([^"]+)"/) || [])[1];
     const nameId = (assertionXml.match(/<NameID>([^<]+)<\/NameID>/) || [])[1];
-    const groups = Array.from(assertionXml.matchAll(/<AttributeValue>([^<]+)<\/AttributeValue>/g)).map((m) => m[1]);
+    const groupsAttrMatch = assertionXml.match(/<Attribute\s+[^>]*Name="groups"[^>]*>([\s\S]*?)<\/Attribute>/);
+    const groups = groupsAttrMatch
+      ? Array.from(groupsAttrMatch[1].matchAll(/<AttributeValue>([^<]+)<\/AttributeValue>/g)).map((m) => m[1])
+      : [];
 
     if (issuer !== this.samlConfig.idpIssuer) return { ok: false, error: 'SAML_ISSUER_MISMATCH' };
+    if (notBefore) {
+      const notBeforeMs = Date.parse(notBefore);
+      if (Number.isNaN(notBeforeMs) || Date.now() < notBeforeMs) {
+        return { ok: false, error: 'SAML_ASSERTION_NOT_YET_VALID' };
+      }
+    }
     const expiresAtMs = notOnOrAfter ? Date.parse(notOnOrAfter) : NaN;
     if (!notOnOrAfter || Number.isNaN(expiresAtMs) || Date.now() > expiresAtMs) {
       return { ok: false, error: 'SAML_ASSERTION_EXPIRED' };
@@ -113,15 +123,21 @@ export class Saml2FederationAdapter {
     const identityId = `saml:${nameId}`;
     if (this.ca.frozenIdentities.has(identityId)) return { ok: false, error: 'IDENTITY_FROZEN' };
 
+    const vendorScope = mappedRole === 'vendor' ? 'vendor-api' : null;
     if (!this.ca.identities.has(identityId)) {
       const kp = SovereignIdentityAuthority.generateClientKeyPair();
       this.ca.registerIdentity({
         id: identityId,
         name: nameId,
         role: mappedRole,
-        vendorScope: mappedRole === 'vendor' ? 'vendor-api' : null,
+        vendorScope,
         publicKeyPem: kp.publicKeyPem,
       });
+    } else {
+      const existing = this.ca.identities.get(identityId);
+      existing.role = mappedRole;
+      existing.vendorScope = vendorScope;
+      if (this.ca.store) this.ca.store.saveIdentity(existing);
     }
 
     const identity = this.ca.identities.get(identityId);
@@ -177,6 +193,42 @@ export class LdapActiveDirectoryAdapter {
     return berTag(0x30, Buffer.concat([msgIdBuf, bindReq])); // SEQUENCE
   }
 
+  static _readBerTlv(buf, offset) {
+    if (offset + 2 > buf.length) return null;
+    const tag = buf[offset];
+    let pos = offset + 1;
+    const firstLen = buf[pos++];
+    let length = 0;
+    if ((firstLen & 0x80) === 0) {
+      length = firstLen;
+    } else {
+      const numBytes = firstLen & 0x7f;
+      if (numBytes === 0 || numBytes > 4 || pos + numBytes > buf.length) return null;
+      for (let i = 0; i < numBytes; i++) {
+        length = (length << 8) | buf[pos++];
+      }
+    }
+    if (length < 0 || pos + length > buf.length) return null;
+    return { tag, valueStart: pos, valueEnd: pos + length, nextOffset: pos + length };
+  }
+
+  /**
+   * Validate an RFC 4511 LDAPMessage BindResponse BER packet:
+   * SEQUENCE (0x30) -> MessageID INTEGER (0x02) -> BindResponse (0x61) -> resultCode ENUMERATED (0x0a 0x01 0x00).
+   */
+  static isValidLdapBindSuccess(resp) {
+    if (!Buffer.isBuffer(resp) || resp.length < 7) return false;
+    const seq = LdapActiveDirectoryAdapter._readBerTlv(resp, 0);
+    if (!seq || seq.tag !== 0x30) return false;
+    const msgId = LdapActiveDirectoryAdapter._readBerTlv(resp, seq.valueStart);
+    if (!msgId || msgId.tag !== 0x02 || msgId.nextOffset >= seq.valueEnd) return false;
+    const bindResp = LdapActiveDirectoryAdapter._readBerTlv(resp, msgId.nextOffset);
+    if (!bindResp || bindResp.tag !== 0x61 || bindResp.nextOffset > seq.valueEnd) return false;
+    const resultCode = LdapActiveDirectoryAdapter._readBerTlv(resp, bindResp.valueStart);
+    if (!resultCode || resultCode.tag !== 0x0a) return false;
+    return resultCode.valueEnd - resultCode.valueStart === 1 && resp[resultCode.valueStart] === 0x00;
+  }
+
   registerLocalDirectoryUser({ dn, password, name, role }) {
     const salt = crypto.randomBytes(16).toString('hex');
     const hash = crypto.scryptSync(password, salt, 32).toString('hex');
@@ -203,8 +255,8 @@ export class LdapActiveDirectoryAdapter {
           resolve(false);
         });
         sock.on('data', (resp) => {
-          // LDAP BindResponse (0x61) with resultCode 0x0a 0x01 0x00 (success)
-          const ok = resp.includes(Buffer.from([0x0a, 0x01, 0x00]));
+          // Validate ASN.1 BER SEQUENCE (0x30) -> BindResponse (0x61) -> resultCode ENUMERATED (0x0a 0x01 0x00)
+          const ok = LdapActiveDirectoryAdapter.isValidLdapBindSuccess(resp);
           sock.end();
           resolve(ok);
         });
@@ -233,14 +285,21 @@ export class LdapActiveDirectoryAdapter {
     const identityId = `ldap:${dn.toLowerCase()}`;
     if (this.ca.frozenIdentities.has(identityId)) return { ok: false, error: 'IDENTITY_FROZEN' };
 
+    const vendorScope = userMeta.role === 'vendor' ? 'vendor-api' : null;
     if (!this.ca.identities.has(identityId)) {
       const kp = SovereignIdentityAuthority.generateClientKeyPair();
       this.ca.registerIdentity({
         id: identityId,
         name: userMeta.name,
         role: userMeta.role,
+        vendorScope,
         publicKeyPem: kp.publicKeyPem,
       });
+    } else {
+      const existing = this.ca.identities.get(identityId);
+      existing.role = userMeta.role;
+      existing.vendorScope = vendorScope;
+      if (this.ca.store) this.ca.store.saveIdentity(existing);
     }
 
     const identity = this.ca.identities.get(identityId);

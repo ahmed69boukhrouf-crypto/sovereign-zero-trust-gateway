@@ -71,7 +71,7 @@ export class SovereignIdentityAuthority {
           decipher.update(Buffer.from(enc.ciphertext, 'base64')),
           decipher.final(),
         ]);
-        const privateKey = crypto.createPrivateKey(plainBuf.toString('utf8'));
+        const privateKey = crypto.createPrivateKey({ key: plainBuf, format: 'pem' });
         const publicKey = crypto.createPublicKey(privateKey);
         return { publicKey, privateKey };
       } finally {
@@ -160,6 +160,9 @@ export class SovereignIdentityAuthority {
     if (!identity) return { ok: false, error: 'UNKNOWN_IDENTITY' };
 
     const authDataBuf = Buffer.from(authenticatorDataBase64, 'base64url');
+    if (authDataBuf.length < 37) {
+      return { ok: false, error: 'INVALID_WEBAUTHN_AUTH_DATA' };
+    }
     const clientDataHash = crypto.createHash('sha256').update(clientDataBuf).digest();
     const signedData = Buffer.concat([authDataBuf, clientDataHash]);
 
@@ -257,8 +260,17 @@ export class SovereignIdentityAuthority {
     if (this.frozenIdentities.has(identityId)) {
       return { ok: false, error: 'IDENTITY_FROZEN' };
     }
+    const now = Date.now();
+    for (const [k, v] of this.challenges.entries()) {
+      if (now > v.expiresAt) this.challenges.delete(k);
+    }
+    while (this.challenges.size >= 10000) {
+      const oldestKey = this.challenges.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.challenges.delete(oldestKey);
+    }
     const nonce = crypto.randomBytes(32).toString('base64url');
-    const expiresAt = Date.now() + 60 * 1000;
+    const expiresAt = now + 60 * 1000;
     this.challenges.set(nonce, { identityId, expiresAt });
     return { ok: true, nonce, expiresAt };
   }
@@ -345,10 +357,14 @@ export class SovereignIdentityAuthority {
    * - Matches bound IP and device fingerprint (prevents stolen cookie/token replay)
    */
   verifySessionToken(token, { clientIp, deviceFingerprint }) {
-    if (!token || !token.includes('.')) {
+    if (typeof token !== 'string' || !token.includes('.')) {
       return { ok: false, error: 'MISSING_OR_MALFORMED_TOKEN' };
     }
-    const [payloadB64, sigB64] = token.split('.');
+    const parts = token.split('.');
+    if (parts.length !== 2) {
+      return { ok: false, error: 'MISSING_OR_MALFORMED_TOKEN' };
+    }
+    const [payloadB64, sigB64] = parts;
     let validSig = false;
     try {
       validSig = crypto.verify(
@@ -369,7 +385,7 @@ export class SovereignIdentityAuthority {
       return { ok: false, error: 'CORRUPT_TOKEN_PAYLOAD' };
     }
 
-    if (Date.now() > payload.exp) {
+    if (typeof payload.exp !== 'number' || Date.now() > payload.exp) {
       return { ok: false, error: 'SESSION_EXPIRED', sessionId: payload.sid, identityId: payload.sub };
     }
     if (this.revokedSessions.has(payload.sid)) {
@@ -395,13 +411,15 @@ export class SovereignIdentityAuthority {
    * (simulates mTLS identity propagation across internal hops).
    */
   signInternalAssertion(payload, serviceId) {
+    const now = Date.now();
     const assertion = {
       sub: payload.sub,
       role: payload.role,
       sid: payload.sid,
       cert: payload.certSerial,
       svc: serviceId,
-      ts: Date.now(),
+      ts: now,
+      exp: now + 60_000,
     };
     const encoded = Buffer.from(JSON.stringify(assertion)).toString('base64url');
     const sig = crypto.sign(null, Buffer.from(encoded, 'utf8'), this.caPrivateKey).toString('base64url');

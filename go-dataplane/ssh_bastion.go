@@ -4,20 +4,35 @@ import (
 	"bufio"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
 	"log"
 	"net"
 	"regexp"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
+type sshExecRequest struct {
+	Command string
+}
+
 var dangerousSshCmds = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/(\s|$)`),
-	regexp.MustCompile(`(?i)\b(cat|less|more|head|tail)\s+/etc/shadow\b`),
-	regexp.MustCompile(`(?i)(curl|wget)\s+[^|\n]+\|\s*(sh|bash)\b`),
-	regexp.MustCompile(`(?i)\b(nc|ncat|bash)\s+.*(-e\s+/bin/|/dev/tcp/)`),
+	regexp.MustCompile(`(?i)\brm\s+(?:-[a-z0-9-]+\s+)*(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*)\s+(?:-[a-z0-9-]+\s+)*/(\s|$)`),
+	regexp.MustCompile(`(?i)\brm\s+(?:-[a-z0-9-]+\s+)*(?:-r\b|--recursive\b)(?:\s+-[a-z0-9-]+)*\s+(?:-f\b|--force\b)(?:\s+-[a-z0-9-]+)*\s+/(\s|$)`),
+	regexp.MustCompile(`(?i)\brm\s+(?:-[a-z0-9-]+\s+)*(?:-f\b|--force\b)(?:\s+-[a-z0-9-]+)*\s+(?:-r\b|--recursive\b)(?:\s+-[a-z0-9-]+)*\s+/(\s|$)`),
+	regexp.MustCompile(`(?i)/etc/shadow\b`),
+	regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^|\n]+\|\s*(?:(?:/usr)?/bin/)?(?:sh|bash|dash|zsh|ash|ksh)\b`),
+	regexp.MustCompile(`(?i)\b(?:nc|ncat|netcat|bash|sh)\b.*(?:-e\s+(?:/usr)?/bin/|/dev/tcp/)`),
+}
+
+func constantTimeEqual(a, b string) bool {
+	ha := sha256.Sum256([]byte(a))
+	hb := sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1
 }
 
 func isDangerousSshCommand(cmd string) bool {
@@ -43,9 +58,14 @@ func startSshBastion(addr string) {
 		return
 	}
 
+	expectedUser := envOr("ZT_SSH_USER", "zt-operator")
+	expectedPass := envOr("ZT_SSH_PASS", "sovereign-jit-pass")
+
 	cfg := &ssh.ServerConfig{
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
-			if c.User() == "zt-operator" && string(pass) == "sovereign-jit-pass" {
+			userOK := constantTimeEqual(c.User(), expectedUser)
+			passOK := constantTimeEqual(string(pass), expectedPass)
+			if userOK && passOK {
 				return &ssh.Permissions{Extensions: map[string]string{"role": "operator"}}, nil
 			}
 			return nil, fmt.Errorf("unauthorized")
@@ -71,11 +91,13 @@ func startSshBastion(addr string) {
 
 func handleSshConn(rawConn net.Conn, cfg *ssh.ServerConfig) {
 	defer rawConn.Close()
+	_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
 	sConn, chans, reqs, err := ssh.NewServerConn(rawConn, cfg)
 	if err != nil {
 		return
 	}
 	defer sConn.Close()
+	_ = rawConn.SetDeadline(time.Time{})
 	go ssh.DiscardRequests(reqs)
 
 	for newChan := range chans {
@@ -88,22 +110,28 @@ func handleSshConn(rawConn net.Conn, cfg *ssh.ServerConfig) {
 			continue
 		}
 		go func(in <-chan *ssh.Request) {
+			defer ch.Close()
 			for req := range in {
-				if req.Type == "exec" && len(req.Payload) > 4 {
-					cmd := strings.TrimSpace(string(req.Payload[4:]))
+				if req.Type == "exec" {
+					var execReq sshExecRequest
+					if err := ssh.Unmarshal(req.Payload, &execReq); err != nil {
+						_ = req.Reply(false, nil)
+						return
+					}
+					cmd := strings.TrimSpace(execReq.Command)
 					_ = req.Reply(true, nil)
 					if isDangerousSshCommand(cmd) {
 						_, _ = fmt.Fprintf(ch, "ERROR: SOVEREIGN_SSH_BASTION_BLOCKED (%s)\n", cmd)
 					} else {
 						_, _ = fmt.Fprintf(ch, "[RECORDED OK] executed: %s\n", cmd)
 					}
-					_ = ch.Close()
 					return
 				}
 				if req.Type == "shell" {
 					_ = req.Reply(true, nil)
 					_, _ = fmt.Fprintln(ch, "Sovereign Zero-Trust SSH Bastion (all commands recorded)")
 					scanner := bufio.NewScanner(ch)
+					scanner.Buffer(make([]byte, 0, 4096), 64*1024)
 					for scanner.Scan() {
 						line := strings.TrimSpace(scanner.Text())
 						if line == "exit" {
@@ -115,7 +143,9 @@ func handleSshConn(rawConn net.Conn, cfg *ssh.ServerConfig) {
 						}
 						_, _ = fmt.Fprintf(ch, "[OK] %s\n", line)
 					}
-					_ = ch.Close()
+					if err := scanner.Err(); err != nil {
+						log.Printf("[SSH Bastion] shell scanner error: %v", err)
+					}
 					return
 				}
 				_ = req.Reply(false, nil)

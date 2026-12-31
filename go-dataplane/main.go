@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -28,7 +29,7 @@ type wafRule struct {
 }
 
 var wafRules = []wafRule{
-	{"WAF-SQLI-01", "SQL_INJECTION", regexp.MustCompile(`(?i)(\b(union\s+select|drop\s+table|or\s+1\s*=\s*1|'--)\b)`)},
+	{"WAF-SQLI-01", "SQL_INJECTION", regexp.MustCompile(`(?i)(\b(union\s+select|drop\s+table|or\s+1\s*=\s*1)\b|'--)`)},
 	{"WAF-XSS-01", "XSS", regexp.MustCompile(`(?i)(<script\b|javascript:|onerror\s*=|<iframe\b)`)},
 	{"WAF-XXE-01", "XXE_INJECTION", regexp.MustCompile(`(?i)(<!DOCTYPE\s+[^>]*\[|<!ENTITY\s+\w+\s+SYSTEM\b)`)},
 	{"WAF-TRAVERSAL-01", "PATH_TRAVERSAL", regexp.MustCompile(`(?i)(\.\.[/\\]|%2e%2e%2f|/etc/passwd)`)},
@@ -37,24 +38,75 @@ var wafRules = []wafRule{
 	{"WAF-CMDI-01", "COMMAND_INJECTION", regexp.MustCompile(`(?i)(;|\||&&|\$\()\s*(cat|whoami|curl|wget|bash|powershell)`)},
 }
 
+const defaultMaxRateLimiterEntries = 5000
+
 type rateLimiter struct {
-	mu      sync.Mutex
-	buckets map[string][]int64
-	strikes map[string]int
-	banned  map[string]int64
-	limit   int
-	window  int64
-	banMs   int64
+	mu         sync.Mutex
+	buckets    map[string][]int64
+	strikes    map[string]int
+	banned     map[string]int64
+	limit      int
+	window     int64
+	banMs      int64
+	maxEntries int
 }
 
 func newRateLimiter(limit int, windowMs int64) *rateLimiter {
 	return &rateLimiter{
-		buckets: make(map[string][]int64),
-		strikes: make(map[string]int),
-		banned:  make(map[string]int64),
-		limit:   limit,
-		window:  windowMs,
-		banMs:   5 * 60 * 1000, // 5-minute adaptive L7 auto-ban
+		buckets:    make(map[string][]int64),
+		strikes:    make(map[string]int),
+		banned:     make(map[string]int64),
+		limit:      limit,
+		window:     windowMs,
+		banMs:      5 * 60 * 1000, // 5-minute adaptive L7 auto-ban
+		maxEntries: defaultMaxRateLimiterEntries,
+	}
+}
+
+func (rl *rateLimiter) evictLocked(now int64) {
+	cutoff := now - rl.window
+	if len(rl.banned) > rl.maxEntries {
+		for k, exp := range rl.banned {
+			if now > exp {
+				delete(rl.banned, k)
+				delete(rl.strikes, k)
+			}
+		}
+		for k := range rl.banned {
+			if len(rl.banned) <= rl.maxEntries {
+				break
+			}
+			delete(rl.banned, k)
+			delete(rl.strikes, k)
+		}
+	}
+	if len(rl.buckets) > rl.maxEntries {
+		for k, list := range rl.buckets {
+			if len(list) == 0 || list[len(list)-1] <= cutoff {
+				delete(rl.buckets, k)
+			}
+		}
+		for k := range rl.buckets {
+			if len(rl.buckets) <= rl.maxEntries {
+				break
+			}
+			delete(rl.buckets, k)
+		}
+	}
+	if len(rl.strikes) > rl.maxEntries {
+		for k := range rl.strikes {
+			if _, isBanned := rl.banned[k]; !isBanned {
+				if list, ok := rl.buckets[k]; !ok || len(list) == 0 || list[len(list)-1] <= cutoff {
+					delete(rl.strikes, k)
+				}
+			}
+		}
+		for k := range rl.strikes {
+			if len(rl.strikes) <= rl.maxEntries {
+				break
+			}
+			delete(rl.strikes, k)
+		}
 	}
 }
 
@@ -79,11 +131,15 @@ func (rl *rateLimiter) recordStrike(key string, threshold int) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	rl.strikes[key]++
+	banned := false
 	if rl.strikes[key] >= threshold {
 		rl.banned[key] = now + rl.banMs
-		return true
+		banned = true
 	}
-	return false
+	if len(rl.strikes) > rl.maxEntries || len(rl.banned) > rl.maxEntries {
+		rl.evictLocked(now)
+	}
+	return banned
 }
 
 func (rl *rateLimiter) allow(key string) bool {
@@ -100,34 +156,84 @@ func (rl *rateLimiter) allow(key string) bool {
 	}
 	kept = append(kept, now)
 	rl.buckets[key] = kept
-	return len(kept) <= rl.limit
+	allowed := len(kept) <= rl.limit
+	if len(rl.buckets) > rl.maxEntries {
+		rl.evictLocked(now)
+	}
+	return allowed
 }
 
 var sqlCommentRe = regexp.MustCompile(`/\*[\s\S]*?\*/`)
 
-func deepNormalize(s string) string {
+func hexVal(b byte) (byte, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+func tolerantPercentDecode(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := hexVal(s[i+1])
+			lo, ok2 := hexVal(s[i+2])
+			if ok1 && ok2 {
+				b.WriteByte((hi << 4) | lo)
+				i += 2
+				continue
+			}
+		} else if s[i] == '+' {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func deepNormalize(s string) (collapsed string, spaced string) {
 	out := s
 	for i := 0; i < 3; i++ {
-		dec, err := url.QueryUnescape(out)
-		if err != nil || dec == out {
+		dec := tolerantPercentDecode(out)
+		if dec == out {
 			break
 		}
 		out = dec
 	}
 	out = strings.ReplaceAll(out, "\x00", "")
-	out = sqlCommentRe.ReplaceAllString(out, "")
-	return out
+	collapsed = sqlCommentRe.ReplaceAllString(out, "")
+	spaced = sqlCommentRe.ReplaceAllString(out, " ")
+	return collapsed, spaced
 }
 
 func inspectWAF(rawURL, ua string) *wafRule {
-	norm := deepNormalize(rawURL)
+	urlCollapsed, urlSpaced := deepNormalize(rawURL)
+	uaCollapsed, uaSpaced := deepNormalize(ua)
+	candidates := [6]string{rawURL, urlCollapsed, urlSpaced, ua, uaCollapsed, uaSpaced}
 	for i := range wafRules {
 		r := &wafRules[i]
-		if r.Pattern.MatchString(rawURL) || r.Pattern.MatchString(norm) || r.Pattern.MatchString(ua) {
-			return r
+		for _, c := range candidates {
+			if c != "" && r.Pattern.MatchString(c) {
+				return r
+			}
 		}
 	}
 	return nil
+}
+
+func extractClientKey(remoteAddr string) string {
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil && host != "" {
+		return host
+	}
+	return remoteAddr
 }
 
 func verifyEd25519Token(token string, pubKey ed25519.PublicKey) bool {
@@ -163,9 +269,16 @@ func main() {
 
 	proxy := httputil.NewSingleHostReverseProxy(targetURL)
 	proxy.Transport = &http.Transport{
-		MaxIdleConns:        512,
-		MaxIdleConnsPerHost: 256,
-		IdleConnTimeout:     60 * time.Second,
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		MaxIdleConns:          512,
+		MaxIdleConnsPerHost:   256,
+		IdleConnTimeout:       60 * time.Second,
 	}
 
 	rl := newRateLimiter(5000, 10000)
@@ -179,17 +292,16 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/dataplane/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":           true,
-			"engine":       "sovereign-go-dataplane",
-			"upstream":     upstreamStr,
-			"totalReqs":    totalReqs.Load(),
-			"blockedReqs":  blockedReqs.Load(),
+			"ok":          true,
+			"engine":      "sovereign-go-dataplane",
+			"totalReqs":   totalReqs.Load(),
+			"blockedReqs": blockedReqs.Load(),
 		})
 	})
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		totalReqs.Add(1)
-		clientKey := strings.Split(r.RemoteAddr, ":")[0]
+		clientKey := extractClientKey(r.RemoteAddr)
 		if rl.isBanned(clientKey) {
 			blockedReqs.Add(1)
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "L7_AUTO_IP_BANNED"})
@@ -213,6 +325,7 @@ func main() {
 			})
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		r.Header.Set("X-Sovereign-DataPlane", "go-v1")
 		proxy.ServeHTTP(w, r)
 	})
@@ -221,6 +334,10 @@ func main() {
 		Addr:              listenAddr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	fmt.Printf("[Go Data Plane] Listening on http://%s -> upstream %s\n", listenAddr, upstreamStr)

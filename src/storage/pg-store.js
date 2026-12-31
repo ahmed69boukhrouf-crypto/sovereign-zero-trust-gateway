@@ -11,6 +11,11 @@ export class PostgresSovereignStore {
   constructor(connectionString, customPool = null) {
     this.connectionString = connectionString;
     this.pool = customPool || new Pool({ connectionString, max: 20 });
+    if (this.pool && typeof this.pool.on === 'function') {
+      this.pool.on('error', () => {
+        // Prevent unhandled idle pool errors from crashing the gateway process
+      });
+    }
     this.cache = {
       identities: new Map(),
       sessions: new Map(),
@@ -139,7 +144,8 @@ export class PostgresSovereignStore {
         requested_at, approved_at, expires_at, expires_at_ms, approved_by, revoked_reason)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status, approved_at=EXCLUDED.approved_at,
-        expires_at=EXCLUDED.expires_at, expires_at_ms=EXCLUDED.expires_at_ms, approved_by=EXCLUDED.approved_by`,
+        expires_at=EXCLUDED.expires_at, expires_at_ms=EXCLUDED.expires_at_ms, approved_by=EXCLUDED.approved_by,
+        revoked_reason=EXCLUDED.revoked_reason`,
       [
         req.id, req.identityId, req.role, req.serviceId, req.durationMinutes, req.justification || '',
         req.status, req.requestedAt, req.approvedAt || null, req.expiresAt || null,
@@ -156,7 +162,7 @@ export class PostgresSovereignStore {
     this.cache.frozenServices.set(serviceId, { service_id: serviceId, ...info });
     this._writeAsync(
       `INSERT INTO zt_frozen_services (service_id, reason, frozen_at) VALUES ($1,$2,$3)
-       ON CONFLICT (service_id) DO UPDATE SET reason=EXCLUDED.reason`,
+       ON CONFLICT (service_id) DO UPDATE SET reason=EXCLUDED.reason, frozen_at=EXCLUDED.frozen_at`,
       [serviceId, info.reason, info.frozenAt]
     );
   }
@@ -172,6 +178,7 @@ export class PostgresSovereignStore {
 
   saveAlert(alert) {
     this.cache.alerts.push(alert);
+    if (this.cache.alerts.length > 5000) this.cache.alerts.splice(0, this.cache.alerts.length - 5000);
     this._writeAsync(
       `INSERT INTO zt_alerts (id, timestamp, identity_id, session_id, signal_type, severity, risk_score, details_json, auto_contained)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
@@ -188,6 +195,7 @@ export class PostgresSovereignStore {
 
   saveAuditEntry(entry) {
     this.cache.auditLogs.push(entry);
+    if (this.cache.auditLogs.length > 5000) this.cache.auditLogs.splice(0, this.cache.auditLogs.length - 5000);
     this._writeAsync(
       `INSERT INTO zt_audit_logs (seq, timestamp, event_type, severity, identity_id, session_id, service_id, outcome, details_json, prev_hash, hash)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (seq) DO NOTHING`,
@@ -222,7 +230,7 @@ export class PostgresSovereignStore {
     this._writeAsync(
       `INSERT INTO zt_services (id, name, prefix, target, tier, require_jit, allowed_roles_json)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, prefix=EXCLUDED.prefix, target=EXCLUDED.target, tier=EXCLUDED.tier`,
+       ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, prefix=EXCLUDED.prefix, target=EXCLUDED.target, tier=EXCLUDED.tier, require_jit=EXCLUDED.require_jit, allowed_roles_json=EXCLUDED.allowed_roles_json`,
       [svc.id, svc.name, svc.prefix, svc.target, svc.tier || 'standard', Boolean(svc.requireJit), JSON.stringify(svc.allowedRoles || ['admin'])]
     );
   }

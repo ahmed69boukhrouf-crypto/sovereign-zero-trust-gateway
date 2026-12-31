@@ -24,7 +24,12 @@ function derTag(tag, content) {
 }
 
 function derInt(buf) {
-  const b = Buffer.isBuffer(buf) ? buf : Buffer.from([buf]);
+  let b = Buffer.isBuffer(buf) ? buf : Buffer.from([buf]);
+  let start = 0;
+  while (start < b.length - 1 && b[start] === 0x00) {
+    start++;
+  }
+  b = b.subarray(start);
   const padded = b[0] & 0x80 ? Buffer.concat([Buffer.from([0x00]), b]) : b;
   return derTag(0x02, padded);
 }
@@ -125,7 +130,7 @@ export function loadOrCreateTlsCert(certDir = 'data/certs', commonName = 'localh
 
   fs.mkdirSync(certDir, { recursive: true });
   const { keyPem, certPem } = generateSelfSignedTlsCert({ commonName });
-  fs.writeFileSync(keyPath, keyPem, 'utf8');
+  fs.writeFileSync(keyPath, keyPem, { encoding: 'utf8', mode: 0o600 });
   fs.writeFileSync(certPath, certPem, 'utf8');
   return { key: keyPem, cert: certPem, keyPath, certPath, generated: true };
 }

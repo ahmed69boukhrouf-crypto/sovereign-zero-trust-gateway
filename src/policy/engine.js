@@ -24,10 +24,13 @@ export class PolicyEngine {
   }
 
   /**
-   * Resolve which protected service matches the incoming request path.
+   * Resolve which protected service matches the incoming request path (Longest-Prefix Match).
    */
   matchService(pathname) {
-    for (const service of Object.values(this.config.services)) {
+    const services = Object.values(this.config.services).sort(
+      (a, b) => String(b.prefix || '').length - String(a.prefix || '').length
+    );
+    for (const service of services) {
       if (pathname === service.prefix || pathname.startsWith(`${service.prefix}/`)) {
         return service;
       }
@@ -106,7 +109,15 @@ export class PolicyEngine {
     }
 
     const now = Date.now();
-    const durationMs = durationMsOverride ?? req.durationMinutes * 60 * 1000;
+    const minDurationMs = 60_000;
+    const maxDurationMs = 120 * 60_000;
+    let durationMs = req.durationMinutes * 60 * 1000;
+    if (durationMsOverride !== null && durationMsOverride !== undefined) {
+      const parsed = Number(durationMsOverride);
+      if (Number.isFinite(parsed)) {
+        durationMs = Math.min(Math.max(parsed, minDurationMs), maxDurationMs);
+      }
+    }
     req.status = 'approved';
     req.approvedBy = req.firstApprovedBy ? `${req.firstApprovedBy},${decidedBy}` : decidedBy;
     req.approvedAt = new Date(now).toISOString();
@@ -127,6 +138,7 @@ export class PolicyEngine {
           return { active: true, grant: req };
         }
         req.status = 'expired';
+        if (this.store) this.store.saveJitRequest(req);
       }
     }
     return { active: false, grant: null };
@@ -138,7 +150,10 @@ export class PolicyEngine {
   revokeJitForIdentity(identityId, reason = 'kill_switch') {
     let count = 0;
     for (const req of this.jitRequests.values()) {
-      if (req.identityId === identityId && (req.status === 'approved' || req.status === 'pending')) {
+      if (
+        req.identityId === identityId &&
+        (req.status === 'approved' || req.status === 'pending' || req.status === 'pending_second_approval')
+      ) {
         req.status = 'revoked';
         req.revokedReason = reason;
         if (this.store) this.store.saveJitRequest(req);
@@ -213,9 +228,22 @@ export class PolicyEngine {
    */
   evaluateEgress(targetHost) {
     const normalized = String(targetHost || '').trim().toLowerCase();
+    if (!normalized || /[/?#@\s]/.test(normalized)) {
+      return {
+        allow: false,
+        targetHost: normalized,
+        reason: 'EGRESS_INVALID_HOST',
+      };
+    }
+    const isIpOrLocalhost = (h) =>
+      h === 'localhost' || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h) || h.includes(':');
+
     const allowed = this.config.egressAllowlist.some((entry) => {
-      const e = entry.toLowerCase();
-      return normalized === e || normalized.endsWith(`.${e}`);
+      const e = String(entry || '').trim().toLowerCase();
+      if (!e) return false;
+      if (normalized === e) return true;
+      if (isIpOrLocalhost(e) || isIpOrLocalhost(normalized)) return false;
+      return normalized.endsWith(`.${e}`);
     });
     return {
       allow: allowed,
@@ -229,6 +257,7 @@ export class PolicyEngine {
     return Array.from(this.jitRequests.values()).map((r) => {
       if (r.status === 'approved' && r.expiresAtMs && now > r.expiresAtMs) {
         r.status = 'expired';
+        if (this.store) this.store.saveJitRequest(r);
       }
       return { ...r };
     });

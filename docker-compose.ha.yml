@@ -16,6 +16,10 @@ services:
   zt-dataplane-go:
     build: .
     command: ["/usr/local/bin/sovereign-dataplane"]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     environment:
       ZT_GO_ADDR: "0.0.0.0:8444"
       ZT_UPSTREAM: "http://nginx-lb:80"
@@ -28,40 +32,64 @@ services:
 
   zt-gateway-1:
     build: .
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     environment:
       ZT_HOST: "0.0.0.0"
       ZT_PORT: "8443"
       ZT_ADMIN_KEY: "${ZT_ADMIN_KEY:-change-me-ha-key}"
       ZT_REDIS_HOST: "redis-ha"
-      ZT_PG_URL: "postgres://sovereign:sovereign@postgres-ha:5432/sovereign_zt"
+      ZT_PG_URL: "postgres://sovereign:${PG_PASS:-sovereign}@postgres-ha:5432/sovereign_zt"
     depends_on:
-      - postgres-ha
-      - redis-ha
+      postgres-ha:
+        condition: service_healthy
+      redis-ha:
+        condition: service_healthy
 
   zt-gateway-2:
     build: .
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     environment:
       ZT_HOST: "0.0.0.0"
       ZT_PORT: "8443"
       ZT_ADMIN_KEY: "${ZT_ADMIN_KEY:-change-me-ha-key}"
       ZT_REDIS_HOST: "redis-ha"
-      ZT_PG_URL: "postgres://sovereign:sovereign@postgres-ha:5432/sovereign_zt"
+      ZT_PG_URL: "postgres://sovereign:${PG_PASS:-sovereign}@postgres-ha:5432/sovereign_zt"
     depends_on:
-      - postgres-ha
-      - redis-ha
+      postgres-ha:
+        condition: service_healthy
+      redis-ha:
+        condition: service_healthy
 
   postgres-ha:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: sovereign_zt
       POSTGRES_USER: sovereign
       POSTGRES_PASSWORD: "${PG_PASS:-sovereign}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sovereign -d sovereign_zt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     volumes:
       - pg_data:/var/lib/postgresql/data
 
   redis-ha:
     image: redis:7-alpine
+    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   keycloak-idp:
     image: quay.io/keycloak/keycloak:26.0

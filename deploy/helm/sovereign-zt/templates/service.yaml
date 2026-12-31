@@ -6,6 +6,7 @@ spec:
   type: {{ .Values.service.type }}
   selector:
     app: sovereign-zt
+    app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
     - name: go-dataplane
       port: {{ .Values.service.goDataPlanePort }}

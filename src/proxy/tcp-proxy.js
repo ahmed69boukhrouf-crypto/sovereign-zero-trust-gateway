@@ -6,8 +6,8 @@ import { generateSelfSignedTlsCert } from '../crypto/tls.js';
 // Destructive / exfiltration SQL statements blocked in Protocol-Aware Database mode
 const DANGEROUS_SQL_PATTERNS = [
   { id: 'SQL-GUARD-DROP', pattern: /\bDROP\s+(TABLE|DATABASE|SCHEMA)\b/i },
-  { id: 'SQL-GUARD-TRUNCATE', pattern: /\bTRUNCATE\s+TABLE\b/i },
-  { id: 'SQL-GUARD-COPY-EXEC', pattern: /\bCOPY\s+.*\s+TO\s+PROGRAM\b/i },
+  { id: 'SQL-GUARD-TRUNCATE', pattern: /\bTRUNCATE\s+(?:TABLE\s+)?[a-zA-Z0-9_."]+/i },
+  { id: 'SQL-GUARD-COPY-EXEC', pattern: /\bCOPY\s+[\s\S]*?\s+(?:TO|FROM)\s+PROGRAM\b/i },
   { id: 'SQL-GUARD-ROLE', pattern: /\bALTER\s+(ROLE|USER)\b/i },
 ];
 
@@ -71,6 +71,8 @@ export class ZeroTrustTcpProxyManager {
       sockets.add(clientSocket);
       const upstream = net.createConnection({ host: targetHost, port: targetPort });
       sockets.add(upstream);
+      let rollingClientBuf = '';
+      let cleaned = false;
 
       const persistSafe = () => {
         if (!this.store) return;
@@ -84,6 +86,8 @@ export class ZeroTrustTcpProxyManager {
       clientSocket.on('data', (chunk) => {
         recording.bytesIn += chunk.length;
         const text = chunk.toString('utf8').replace(/[^\x20-\x7E\r\n\t]/g, '.');
+        // Rolling inspection window prevents split-TCP-chunk bypasses across packet boundaries
+        rollingClientBuf = (rollingClientBuf + text).slice(-512);
         // Record printable command/protocol transcript (capped at 16KB per session)
         if (recording.transcript.length < 16384) {
           recording.transcript += `[IN] ${text}\n`;
@@ -91,7 +95,7 @@ export class ZeroTrustTcpProxyManager {
 
         // Protocol-Aware SQL Guard for postgres / mysql / sql tunnels
         if (protocol === 'postgres' || protocol === 'mysql' || protocol === 'sql') {
-          const hit = DANGEROUS_SQL_PATTERNS.find((r) => r.pattern.test(text));
+          const hit = DANGEROUS_SQL_PATTERNS.find((r) => r.pattern.test(rollingClientBuf));
           if (hit) {
             recording.transcript += `[BLOCKED:${hit.id}] Destructive query blocked by Sovereign SQL Guard\n`;
             persistSafe();
@@ -112,7 +116,7 @@ export class ZeroTrustTcpProxyManager {
 
         // Protocol-Aware SSH Bastion Command Guard
         if (protocol === 'ssh-bastion') {
-          const hit = DANGEROUS_SSH_PATTERNS.find((r) => r.pattern.test(text));
+          const hit = DANGEROUS_SSH_PATTERNS.find((r) => r.pattern.test(rollingClientBuf));
           if (hit) {
             recording.transcript += `[BLOCKED:${hit.id}] Dangerous SSH command blocked by Sovereign Bastion\n`;
             persistSafe();
@@ -133,7 +137,7 @@ export class ZeroTrustTcpProxyManager {
 
         // Protocol-Aware MongoDB / NoSQL Guard
         if (protocol === 'mongodb' || protocol === 'nosql') {
-          const hit = DANGEROUS_MONGO_PATTERNS.find((r) => r.pattern.test(text));
+          const hit = DANGEROUS_MONGO_PATTERNS.find((r) => r.pattern.test(rollingClientBuf));
           if (hit) {
             recording.transcript += `[BLOCKED:${hit.id}] Destructive NoSQL/MongoDB command blocked\n`;
             persistSafe();
@@ -153,7 +157,7 @@ export class ZeroTrustTcpProxyManager {
         }
 
         persistSafe();
-        upstream.write(chunk);
+        if (!upstream.destroyed) upstream.write(chunk);
       });
 
       upstream.on('data', (chunk) => {
@@ -163,10 +167,12 @@ export class ZeroTrustTcpProxyManager {
           recording.transcript += `[OUT] ${text}\n`;
         }
         persistSafe();
-        clientSocket.write(chunk);
+        if (!clientSocket.destroyed) clientSocket.write(chunk);
       });
 
       const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
         sockets.delete(clientSocket);
         sockets.delete(upstream);
         clientSocket.destroy();
@@ -188,9 +194,22 @@ export class ZeroTrustTcpProxyManager {
 
       // Real PostgreSQL SSLRequest 8-byte handshake -> reply 'S' -> upgrade socket to TLS
       server = net.createServer((rawSocket) => {
+        sockets.add(rawSocket);
         rawSocket.on('error', () => {});
-        rawSocket.once('data', (firstChunk) => {
-          if (firstChunk.length >= 8 && firstChunk.subarray(0, 8).equals(PG_SSL_REQUEST)) {
+        rawSocket.on('close', () => sockets.delete(rawSocket));
+        let handshakeBuf = Buffer.alloc(0);
+        const hsTimer = setTimeout(() => {
+          sockets.delete(rawSocket);
+          rawSocket.destroy();
+        }, 5000);
+        hsTimer.unref();
+
+        const onHandshakeData = (chunk) => {
+          handshakeBuf = Buffer.concat([handshakeBuf, chunk]);
+          if (handshakeBuf.length < 8) return;
+          clearTimeout(hsTimer);
+          rawSocket.off('data', onHandshakeData);
+          if (handshakeBuf.subarray(0, 8).equals(PG_SSL_REQUEST)) {
             rawSocket.write('S');
             const tlsSock = new tls.TLSSocket(rawSocket, {
               isServer: true,
@@ -201,9 +220,10 @@ export class ZeroTrustTcpProxyManager {
             tlsSock.on('error', () => {});
             onClientConnection(tlsSock);
           } else {
-            rawSocket.end('N');
+            rawSocket.end('N', () => rawSocket.destroy());
           }
-        });
+        };
+        rawSocket.on('data', onHandshakeData);
       });
     } else if (useTls) {
       const { keyPem, certPem } = generateSelfSignedTlsCert({ commonName: 'localhost' });

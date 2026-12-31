@@ -49,13 +49,22 @@ export function encodeRespCommand(args) {
  * Uses Redis RESP Pub/Sub when redisHost is configured, or in-process EventEmitter for single-node mode.
  */
 export class MultiNodeKillSwitchBus extends EventEmitter {
-  constructor({ nodeId = `node-${process.pid}`, redisHost = null, redisPort = 6379, channel = 'sovereign:killswitch' } = {}) {
+  constructor({
+    nodeId = `node-${process.pid}`,
+    redisHost = null,
+    redisPort = 6379,
+    redisPassword = process.env.ZT_REDIS_PASSWORD || null,
+    channel = 'sovereign:killswitch',
+  } = {}) {
     super();
     this.nodeId = nodeId;
     this.redisHost = redisHost;
     this.redisPort = redisPort;
+    this.redisPassword = redisPassword;
     this.channel = channel;
     this.subSocket = null;
+    this._closed = false;
+    this._reconnectTimer = null;
   }
 
   /**
@@ -69,10 +78,22 @@ export class MultiNodeKillSwitchBus extends EventEmitter {
 
     return new Promise((resolve, reject) => {
       const sock = net.createConnection({ host: this.redisHost, port: this.redisPort }, () => {
+        if (this.redisPassword) {
+          sock.write(encodeRespCommand(['AUTH', this.redisPassword]));
+        }
         sock.write(encodeRespCommand(['PUBLISH', this.channel, payload]));
       });
-      sock.once('data', () => {
+      sock.setTimeout(3000, () => {
+        sock.destroy();
+        reject(new Error('REDIS_PUBLISH_TIMEOUT'));
+      });
+      sock.once('data', (resp) => {
+        const str = resp.toString('utf8');
         sock.end();
+        if (str.startsWith('-')) {
+          reject(new Error(`REDIS_PUBLISH_ERROR: ${str.trim()}`));
+          return;
+        }
         resolve({ delivered: 'redis-pubsub', channel: this.channel });
       });
       sock.on('error', reject);
@@ -80,32 +101,57 @@ export class MultiNodeKillSwitchBus extends EventEmitter {
   }
 
   /**
-   * Subscribe to peer Kill-Switch broadcasts over Redis RESP.
+   * Subscribe to peer Kill-Switch broadcasts over Redis RESP2 with incremental framing.
    */
   connectSubscriber(onKillEvent) {
-    if (!this.redisHost) return false;
-    this.subSocket = net.createConnection({ host: this.redisHost, port: this.redisPort }, () => {
-      this.subSocket.write(encodeRespCommand(['SUBSCRIBE', this.channel]));
-    });
-    this.subSocket.on('data', (chunk) => {
-      const text = chunk.toString('utf8');
-      const jsonMatch = text.match(/(\{.*"originNode".*\})/);
-      if (jsonMatch) {
-        try {
-          const parsed = JSON.parse(jsonMatch[1]);
-          if (parsed.originNode !== this.nodeId) {
-            onKillEvent(parsed);
-          }
-        } catch {
-          // Ignore partial/malformed frame
+    if (!this.redisHost || this._closed) return false;
+    let streamBuf = '';
+
+    const handleFrameLine = (line) => {
+      if (!line.startsWith('{') || !line.endsWith('}')) return;
+      try {
+        const parsed = JSON.parse(line);
+        if (parsed && parsed.originNode && parsed.originNode !== this.nodeId) {
+          onKillEvent(parsed);
         }
+      } catch {
+        // Ignore non-JSON RESP lines
       }
-    });
-    this.subSocket.on('error', () => {});
+    };
+
+    const connect = () => {
+      if (this._closed) return;
+      this.subSocket = net.createConnection({ host: this.redisHost, port: this.redisPort }, () => {
+        if (this.redisPassword) {
+          this.subSocket.write(encodeRespCommand(['AUTH', this.redisPassword]));
+        }
+        this.subSocket.write(encodeRespCommand(['SUBSCRIBE', this.channel]));
+      });
+      this.subSocket.on('data', (chunk) => {
+        streamBuf += chunk.toString('utf8');
+        if (streamBuf.length > 65536) streamBuf = streamBuf.slice(-32768);
+        let idx;
+        while ((idx = streamBuf.indexOf('\r\n')) !== -1) {
+          const line = streamBuf.slice(0, idx);
+          streamBuf = streamBuf.slice(idx + 2);
+          handleFrameLine(line);
+        }
+      });
+      this.subSocket.on('error', () => {});
+      this.subSocket.on('close', () => {
+        if (this._closed) return;
+        this._reconnectTimer = setTimeout(connect, 2000);
+        this._reconnectTimer.unref();
+      });
+    };
+
+    connect();
     return true;
   }
 
   close() {
+    this._closed = true;
+    if (this._reconnectTimer) clearTimeout(this._reconnectTimer);
     if (this.subSocket) this.subSocket.destroy();
   }
 }

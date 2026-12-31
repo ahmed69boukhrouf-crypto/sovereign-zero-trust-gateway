@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 /**
  * Phase 3: Virtual Patching (Lightweight WAF) & Sliding-Window Rate Limiter.
  * Protects Legacy & API backends from SQLi, XSS, Path Traversal, SSRF, and Command Injection
@@ -10,7 +12,7 @@ const WAF_RULES = [
     category: 'SQL_INJECTION',
     severity: 'critical',
     riskPoints: 45,
-    pattern: /(\b(union\s+select|select\s+.*\s+from|insert\s+into|drop\s+table|or\s+1\s*=\s*1|'--|--\s|;\s*drop)\b)/i,
+    pattern: /(?:\b(?:union\s+select|select\s+[^;\r\n]{1,200}\s+from|insert\s+into|drop\s+table|or\s+1\s*=\s*1)\b|'--|--\s|;\s*drop\b)/i,
   },
   {
     id: 'WAF-XSS-01',
@@ -84,7 +86,7 @@ const WAF_RULES = [
  * - Strips null bytes and inline SQL block comments (defeats obfuscated UNION SELECT)
  * - Collapses obfuscated whitespace
  */
-function stripBlockCommentsLinear(str) {
+function stripBlockCommentsLinear(str, replacement = ' ') {
   let out = '';
   let i = 0;
   while (i < str.length) {
@@ -95,13 +97,18 @@ function stripBlockCommentsLinear(str) {
     }
     out += str.slice(i, start);
     const end = str.indexOf('*/', start + 2);
-    if (end === -1) break;
+    if (end === -1) {
+      // Do not drop the remainder when /* is unclosed
+      out += str.slice(start);
+      break;
+    }
+    out += replacement;
     i = end + 2;
   }
   return out;
 }
 
-export function deepNormalize(input) {
+function decodeUpTo3(input) {
   let s = String(input || '');
   for (let i = 0; i < 3; i++) {
     try {
@@ -112,7 +119,17 @@ export function deepNormalize(input) {
       break;
     }
   }
-  return stripBlockCommentsLinear(s.replace(/\x00/g, '')).replace(/[\r\n\t]+/g, ' ');
+  return s;
+}
+
+export function deepNormalize(input) {
+  const s = decodeUpTo3(input);
+  return stripBlockCommentsLinear(s.replace(/\x00/g, ''), ' ').replace(/[\r\n\t]+/g, ' ');
+}
+
+function deepNormalizeCollapsed(input) {
+  const s = decodeUpTo3(input);
+  return stripBlockCommentsLinear(s.replace(/\x00/g, ''), '').replace(/[\r\n\t]+/g, ' ');
 }
 
 export class VirtualPatchingWaf {
@@ -130,6 +147,24 @@ export class VirtualPatchingWaf {
   checkRateLimit(key) {
     const now = Date.now();
     const cutoff = now - this.windowMs;
+    if (this.buckets.size > 2000) {
+      for (const [k, list] of this.buckets.entries()) {
+        const fresh = list.filter((ts) => ts > cutoff);
+        if (fresh.length === 0) {
+          this.buckets.delete(k);
+        } else {
+          this.buckets.set(k, fresh);
+        }
+      }
+      if (this.buckets.size > 2000) {
+        const excess = this.buckets.size - 2000;
+        let removed = 0;
+        for (const k of this.buckets.keys()) {
+          this.buckets.delete(k);
+          if (++removed >= excess) break;
+        }
+      }
+    }
     const timestamps = (this.buckets.get(key) || []).filter((ts) => ts > cutoff);
     timestamps.push(now);
     this.buckets.set(key, timestamps);
@@ -150,13 +185,21 @@ export class VirtualPatchingWaf {
    * Supports `monitor` (dry-run) mode and `wafAllowlistPaths` to prevent false positives.
    */
   inspectRequest({ url, headers = {}, body = '' }) {
-    const pathname = String(url || '').split('?')[0];
-    if (this.allowlistPaths.some((prefix) => pathname.startsWith(prefix))) {
+    const rawPathname = String(url || '').split('?')[0];
+    const norm = path.posix.normalize(decodeUpTo3(rawPathname));
+    if (
+      this.allowlistPaths.some((prefix) => {
+        const p = path.posix.normalize(String(prefix || '')).replace(/\/+$/, '') || '/';
+        return norm === p || norm.startsWith(p === '/' ? '/' : `${p}/`);
+      })
+    ) {
       return { blocked: false, allowlisted: true, riskPoints: 0 };
     }
 
     const normalizedUrl = deepNormalize(url);
+    const collapsedUrl = deepNormalizeCollapsed(url);
     const normalizedBody = deepNormalize(body);
+    const collapsedBody = deepNormalizeCollapsed(body);
 
     const suspiciousHeaders = [
       headers['x-forwarded-host'] || '',
@@ -167,9 +210,11 @@ export class VirtualPatchingWaf {
     const targets = [
       { source: 'url', value: url },
       { source: 'normalized_url', value: normalizedUrl },
+      { source: 'collapsed_url', value: collapsedUrl },
       { source: 'headers', value: suspiciousHeaders },
       { source: 'body', value: body },
       { source: 'normalized_body', value: normalizedBody },
+      { source: 'collapsed_body', value: collapsedBody },
     ];
 
     for (const target of targets) {

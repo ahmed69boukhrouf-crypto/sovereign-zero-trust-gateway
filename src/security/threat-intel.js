@@ -41,18 +41,26 @@ export class ThreatIntelEngine {
    */
   loadFeed({ source = 'custom-feed', maliciousIps = [], kevPatterns = [] } = {}) {
     const now = new Date().toISOString();
-    for (const ip of maliciousIps) {
-      this.blockedIps.set(String(ip).trim(), { source, reason: 'THREAT_INTEL_IOC', addedAt: now });
+    if (Array.isArray(maliciousIps)) {
+      for (const ip of maliciousIps) {
+        const cleaned = String(ip || '').trim();
+        if (cleaned) {
+          this.blockedIps.set(cleaned, { source, reason: 'THREAT_INTEL_IOC', addedAt: now });
+        }
+      }
     }
-    for (const kev of kevPatterns) {
-      const needle = String(kev.matchSubstring || kev.regex || '').trim().toLowerCase();
-      if (!kev.cveId || !needle) continue;
-      this.kevSignatures.set(kev.cveId, {
-        cveId: kev.cveId,
-        needle,
-        description: kev.description || kev.cveId,
-        source,
-      });
+    if (Array.isArray(kevPatterns)) {
+      for (const kev of kevPatterns) {
+        if (!kev || typeof kev !== 'object') continue;
+        const needle = String(kev.matchSubstring || kev.regex || '').trim().toLowerCase();
+        if (!kev.cveId || !needle) continue;
+        this.kevSignatures.set(kev.cveId, {
+          cveId: kev.cveId,
+          needle,
+          description: kev.description || kev.cveId,
+          source,
+        });
+      }
     }
     this.lastSyncedAt = now;
     return this.status();
@@ -70,9 +78,21 @@ export class ThreatIntelEngine {
   }
 
   checkKevSignatures(urlAndBody) {
-    const hay = String(urlAndBody || '').toLowerCase();
+    const raw = String(urlAndBody || '');
+    let decoded = raw;
+    for (let i = 0; i < 3; i++) {
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch {
+        break;
+      }
+    }
+    const hayRaw = raw.toLowerCase();
+    const hayDecoded = decoded.toLowerCase();
     for (const kev of this.kevSignatures.values()) {
-      if (hay.includes(kev.needle)) {
+      if (hayRaw.includes(kev.needle) || hayDecoded.includes(kev.needle)) {
         return { blocked: true, cveId: kev.cveId, description: kev.description };
       }
     }

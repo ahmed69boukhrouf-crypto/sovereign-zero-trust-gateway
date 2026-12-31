@@ -26,6 +26,7 @@ export class OidcFederationAdapter {
       },
     };
     this.jwksMap = new Map(); // kid -> crypto.KeyObject
+    this.consumedTokens = new Map(); // sha256(idToken) -> expSec
     for (const jwk of this.oidcConfig.jwks || []) {
       this.registerJwk(jwk);
     }
@@ -98,14 +99,22 @@ export class OidcFederationAdapter {
     if (header.alg === 'RS256') {
       const pubKey = this.jwksMap.get(header.kid || 'default');
       if (!pubKey) return { ok: false, error: 'OIDC_UNKNOWN_JWKS_KID' };
-      const okSig = crypto.verify(
-        'RSA-SHA256',
-        Buffer.from(`${headerB64}.${payloadB64}`, 'utf8'),
-        pubKey,
-        Buffer.from(sigB64, 'base64url')
-      );
+      let okSig = false;
+      try {
+        okSig = crypto.verify(
+          'RSA-SHA256',
+          Buffer.from(`${headerB64}.${payloadB64}`, 'utf8'),
+          pubKey,
+          Buffer.from(sigB64, 'base64url')
+        );
+      } catch {
+        okSig = false;
+      }
       if (!okSig) return { ok: false, error: 'INVALID_OIDC_RS256_SIGNATURE' };
     } else if (header.alg === 'HS256') {
+      if (this.jwksMap.size > 0 && this.oidcConfig.allowHs256WithJwks !== true) {
+        return { ok: false, error: 'OIDC_HS256_DISABLED_WITH_JWKS' };
+      }
       const expectedSig = crypto
         .createHmac('sha256', this.oidcConfig.sharedSecret)
         .update(`${headerB64}.${payloadB64}`)
@@ -129,8 +138,34 @@ export class OidcFederationAdapter {
 
     const nowSec = Math.floor(Date.now() / 1000);
     if (claims.iss !== this.oidcConfig.issuer) return { ok: false, error: 'OIDC_ISSUER_MISMATCH' };
-    if (claims.aud !== this.oidcConfig.audience) return { ok: false, error: 'OIDC_AUDIENCE_MISMATCH' };
-    if (!claims.exp || nowSec > claims.exp) return { ok: false, error: 'OIDC_TOKEN_EXPIRED' };
+    const audValid = Array.isArray(claims.aud)
+      ? claims.aud.includes(this.oidcConfig.audience)
+      : claims.aud === this.oidcConfig.audience;
+    if (!audValid) return { ok: false, error: 'OIDC_AUDIENCE_MISMATCH' };
+    if (typeof claims.sub !== 'string' || claims.sub.trim().length === 0) {
+      return { ok: false, error: 'OIDC_MISSING_SUB' };
+    }
+    if (typeof claims.nbf === 'number' && nowSec < claims.nbf) {
+      return { ok: false, error: 'OIDC_TOKEN_NOT_YET_VALID' };
+    }
+    if (typeof claims.exp !== 'number' || nowSec > claims.exp) {
+      return { ok: false, error: 'OIDC_TOKEN_EXPIRED' };
+    }
+
+    // Bounded replay protection for OIDC ID tokens
+    for (const [k, expSec] of this.consumedTokens.entries()) {
+      if (nowSec > expSec) this.consumedTokens.delete(k);
+    }
+    const tokenHash = crypto.createHash('sha256').update(idToken, 'utf8').digest('hex');
+    if (this.consumedTokens.has(tokenHash)) {
+      return { ok: false, error: 'OIDC_TOKEN_REPLAY' };
+    }
+    while (this.consumedTokens.size >= 10000) {
+      const oldestKey = this.consumedTokens.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.consumedTokens.delete(oldestKey);
+    }
+    this.consumedTokens.set(tokenHash, claims.exp);
 
     // Map enterprise AD/OIDC groups to Zero-Trust role
     const groups = Array.isArray(claims.groups) ? claims.groups : [];
@@ -148,21 +183,23 @@ export class OidcFederationAdapter {
       return { ok: false, error: 'IDENTITY_FROZEN' };
     }
 
-    // Auto-provision identity if first login
+    // Auto-provision identity on first login or synchronize role/scope on re-login
+    const vendorScope = mappedRole === 'vendor' ? claims.vendorScope || 'vendor-api' : null;
     if (!this.ca.identities.has(identityId)) {
       const ephemeralKeys = SovereignIdentityAuthority.generateClientKeyPair();
       this.ca.registerIdentity({
         id: identityId,
         name: claims.name || claims.email || claims.sub,
         role: mappedRole,
-        vendorScope: mappedRole === 'vendor' ? claims.vendorScope || 'vendor-api' : null,
+        vendorScope,
         publicKeyPem: ephemeralKeys.publicKeyPem,
       });
+    } else {
+      const existing = this.ca.identities.get(identityId);
+      existing.role = mappedRole;
+      existing.vendorScope = vendorScope;
+      if (this.ca.store) this.ca.store.saveIdentity(existing);
     }
-
-    // Issue device-bound Zero-Trust session directly via Sovereign CA
-    const challenge = this.ca.createChallenge(identityId);
-    if (!challenge.ok) return challenge;
 
     // Issue session directly using CA authority after verified OIDC proof
     const identity = this.ca.identities.get(identityId);

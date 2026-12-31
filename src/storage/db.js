@@ -19,6 +19,8 @@ export class SovereignStore {
   initSchema() {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA synchronous = NORMAL;
 
       CREATE TABLE IF NOT EXISTS identities (
         id TEXT PRIMARY KEY,
@@ -284,6 +286,14 @@ export class SovereignStore {
       );
   }
 
+  _safeJsonParse(raw, fallback) {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
+
   loadAlerts(limit = 100) {
     return this.db
       .prepare('SELECT * FROM alerts ORDER BY rowid DESC LIMIT ?')
@@ -297,7 +307,7 @@ export class SovereignStore {
         signalType: r.signal_type,
         severity: r.severity,
         riskScore: r.risk_score,
-        details: JSON.parse(r.details_json),
+        details: this._safeJsonParse(r.details_json, {}),
         autoContained: Boolean(r.auto_contained),
       }));
   }
@@ -305,7 +315,7 @@ export class SovereignStore {
   saveAuditEntry(entry) {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO audit_logs
+        `INSERT INTO audit_logs
          (seq, timestamp, event_type, severity, identity_id, session_id, service_id, outcome, details_json, prev_hash, hash)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
@@ -334,7 +344,7 @@ export class SovereignStore {
       sessionId: r.session_id,
       serviceId: r.service_id,
       outcome: r.outcome,
-      details: JSON.parse(r.details_json),
+      details: this._safeJsonParse(r.details_json, {}),
       prevHash: r.prev_hash,
       hash: r.hash,
     }));

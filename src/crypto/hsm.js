@@ -13,10 +13,11 @@ export class SovereignHsmVault {
   #activePublicKey = null;
   #activeKeyId = null;
   #retiredPublicKeys = new Map(); // oldKeyId -> KeyObject
+  #passphrase = null;
 
   constructor({ vaultPath = null, passphrase = 'sovereign-hsm-master-pin', pkcs11Module = null } = {}) {
     this.vaultPath = vaultPath;
-    this.passphrase = passphrase;
+    this.#passphrase = passphrase;
     this.mode = pkcs11Module ? 'pkcs11-hardware' : 'sealed-soft-hsm';
     this.pkcs11Module = pkcs11Module;
     this.rotatedAt = new Date().toISOString();
@@ -27,7 +28,7 @@ export class SovereignHsmVault {
     if (this.vaultPath && fs.existsSync(this.vaultPath)) {
       const wrapped = JSON.parse(fs.readFileSync(this.vaultPath, 'utf8'));
       const kdfParams = wrapped.kdfParams || { N: 16384, r: 8, p: 1 };
-      const key = crypto.scryptSync(this.passphrase, Buffer.from(wrapped.salt, 'hex'), 32, kdfParams);
+      const key = crypto.scryptSync(this.#passphrase, Buffer.from(wrapped.salt, 'hex'), 32, kdfParams);
       let plainBuf;
       try {
         const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(wrapped.iv, 'hex'));
@@ -68,7 +69,7 @@ export class SovereignHsmVault {
     const iv = crypto.randomBytes(12);
     const kdfParams = { N: 16384, r: 8, p: 1 };
     const aad = 'sovereign-hsm-v1';
-    const key = crypto.scryptSync(this.passphrase, salt, 32, kdfParams);
+    const key = crypto.scryptSync(this.#passphrase, salt, 32, kdfParams);
     let ciphertext;
     let tag;
     try {
@@ -121,8 +122,14 @@ export class SovereignHsmVault {
   }
 
   verify(dataBuffer, signatureBuffer, keyId = null) {
-    if (keyId && this.#retiredPublicKeys.has(keyId)) {
-      return crypto.verify(null, dataBuffer, this.#retiredPublicKeys.get(keyId), signatureBuffer);
+    if (keyId !== null && keyId !== undefined) {
+      if (keyId === this.#activeKeyId) {
+        return crypto.verify(null, dataBuffer, this.#activePublicKey, signatureBuffer);
+      }
+      if (this.#retiredPublicKeys.has(keyId)) {
+        return crypto.verify(null, dataBuffer, this.#retiredPublicKeys.get(keyId), signatureBuffer);
+      }
+      return false;
     }
     if (crypto.verify(null, dataBuffer, this.#activePublicKey, signatureBuffer)) {
       return true;

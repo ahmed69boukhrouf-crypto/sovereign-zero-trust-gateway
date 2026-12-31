@@ -4,18 +4,25 @@ metadata:
   name: {{ .Release.Name }}-sovereign-zt
   labels:
     app: sovereign-zt
+    app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
       app: sovereign-zt
+      app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
       labels:
         app: sovereign-zt
+        app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -40,13 +47,30 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.env.adminKeySecretName }}
                   key: adminKey
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.service.controlPlanePort }}
+              scheme: {{ if eq .Values.env.ztTls "true" }}HTTPS{{ else }}HTTP{{ end }}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.service.controlPlanePort }}
+              scheme: {{ if eq .Values.env.ztTls "true" }}HTTPS{{ else }}HTTP{{ end }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: false
+            capabilities:
+              drop: ["ALL"]
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
         - name: go-dataplane
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/sovereign-dataplane"]
           ports:
             - containerPort: {{ .Values.service.goDataPlanePort }}
@@ -55,9 +79,17 @@ spec:
             - name: ZT_GO_ADDR
               value: "0.0.0.0:{{ .Values.service.goDataPlanePort }}"
             - name: ZT_UPSTREAM
-              value: "http://127.0.0.1:{{ .Values.service.controlPlanePort }}"
+              value: "{{ if eq .Values.env.ztTls "true" }}https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.controlPlanePort }}"
             - name: ZT_SSH_BASTION_ADDR
               value: "0.0.0.0:{{ .Values.service.sshBastionPort }}"
+          livenessProbe:
+            httpGet:
+              path: /dataplane/health
+              port: {{ .Values.service.goDataPlanePort }}
+            initialDelaySeconds: 5
+            periodSeconds: 30
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

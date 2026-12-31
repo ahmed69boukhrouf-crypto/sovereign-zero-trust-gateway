@@ -6,13 +6,14 @@ import crypto from 'node:crypto';
  * revokes JIT grants, and freezes compromised identities when risk >= threshold.
  */
 export class AnomalyAndKillSwitchEngine {
-  constructor({ config, ca, policy, audit, store = null, notifier = null }) {
+  constructor({ config, ca, policy, audit, store = null, notifier = null, onKillSwitch = null }) {
     this.config = config;
     this.ca = ca;
     this.policy = policy;
     this.audit = audit;
     this.store = store;
     this.notifier = notifier;
+    this.onKillSwitch = typeof onKillSwitch === 'function' ? onKillSwitch : null;
     this.riskScores = new Map(); // identityId -> { score, events: [] }
     this.alerts = this.store ? this.store.loadAlerts(200) : [];
     // UEBA Behavioral Baseline per identity
@@ -102,6 +103,7 @@ export class AnomalyAndKillSwitchEngine {
     if (current.events.length > 30) current.events.shift();
     this.riskScores.set(key, current);
 
+    const willContain = current.score >= this.config.riskKillThreshold;
     const alert = {
       id: `alt_${crypto.randomBytes(6).toString('hex')}`,
       timestamp: new Date().toISOString(),
@@ -111,7 +113,7 @@ export class AnomalyAndKillSwitchEngine {
       severity,
       riskScore: current.score,
       details,
-      autoContained: false,
+      autoContained: willContain,
     };
 
     this.alerts.push(alert);
@@ -128,8 +130,7 @@ export class AnomalyAndKillSwitchEngine {
     });
 
     // Trigger Auto Kill-Switch if risk threshold exceeded
-    if (current.score >= this.config.riskKillThreshold) {
-      alert.autoContained = true;
+    if (willContain) {
       this.executeAutoKillSwitch({
         identityId,
         sessionId,
@@ -165,9 +166,18 @@ export class AnomalyAndKillSwitchEngine {
       autoContained: true,
     };
     this.alerts.push(killAlert);
+    if (this.alerts.length > 500) this.alerts.shift();
     if (this.store) this.store.saveAlert(killAlert);
     if (this.notifier) {
       this.notifier.notifyCritical(killAlert).catch(() => {});
+    }
+    if (this.onKillSwitch) {
+      try {
+        const res = this.onKillSwitch({ identityId, sessionId, reason, killAlert });
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {
+        // Never allow containment callback errors to interrupt kill-switch completion
+      }
     }
 
     this.audit.log({

@@ -76,14 +76,33 @@ function getDeviceFingerprint(req) {
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
-  const out = {};
+  const out = Object.create(null);
   for (const part of header.split(';')) {
     const idx = part.indexOf('=');
     if (idx > 0) {
-      out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+      const key = part.slice(0, idx).trim();
+      if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      const rawVal = part.slice(idx + 1).trim();
+      try {
+        out[key] = decodeURIComponent(rawVal);
+      } catch {
+        out[key] = rawVal;
+      }
     }
   }
   return out;
+}
+
+function safeJsonParse(rawBody) {
+  try {
+    const parsed = JSON.parse(rawBody || '{}');
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'INVALID_JSON' };
+    }
+    return { ok: true, data: parsed };
+  } catch {
+    return { ok: false, error: 'INVALID_JSON' };
+  }
 }
 
 /**
@@ -116,18 +135,31 @@ export function createZeroTrustGateway(customConfig = {}) {
   const threatIntel = new ThreatIntelEngine();
   const humanDefense = new HumanFactorDefenseEngine(config);
   const notifier = new RealTimeAlertNotifier({ webhookUrl: config.alertWebhookUrl });
-  const anomaly = new AnomalyAndKillSwitchEngine({ config, ca, policy, audit, store, notifier });
   const tcpProxy = new ZeroTrustTcpProxyManager({ audit, store });
+  const haBus = new MultiNodeKillSwitchBus({
+    redisHost: config.redisHost || null,
+    redisPort: config.redisPort || 6379,
+  });
+  const anomaly = new AnomalyAndKillSwitchEngine({
+    config,
+    ca,
+    policy,
+    audit,
+    store,
+    notifier,
+    onKillSwitch: async ({ identityId, sessionId, reason }) => {
+      if (identityId) {
+        tcpProxy.killTunnelsForIdentity(identityId, reason);
+        await haBus.broadcastKillSwitch({ type: 'FREEZE_IDENTITY', identityId, sessionId, reason });
+      }
+    },
+  });
   const oidc = new OidcFederationAdapter({ config, ca, audit });
   const saml = new Saml2FederationAdapter({ config, ca, audit });
   const ldap = new LdapActiveDirectoryAdapter({ config, ca, audit });
   const hsm = new SovereignHsmVault({
     vaultPath: config.hsmVaultPath || null,
     passphrase: config.adminApiKey,
-  });
-  const haBus = new MultiNodeKillSwitchBus({
-    redisHost: config.redisHost || null,
-    redisPort: config.redisPort || 6379,
   });
   const adminSessions = new Map(); // cookieId -> { csrfToken, expiresAt }
 
@@ -166,22 +198,30 @@ export function createZeroTrustGateway(customConfig = {}) {
     const upstreamUrl = new URL(service.target);
     const strippedPath = req.url.slice(service.prefix.length) || '/';
     const assertion = ca.signInternalAssertion(identity, service.id);
+    const isHttps = upstreamUrl.protocol === 'https:';
+    const transport = isHttps ? https : http;
 
-    const proxyReq = http.request(
+    const upstreamHeaders = {
+      ...req.headers,
+      host: upstreamUrl.host,
+      'x-zt-identity': identity.sub,
+      'x-zt-role': identity.role,
+      'x-zt-session': identity.sid,
+      'x-zt-cert-serial': identity.certSerial,
+      'x-zt-assertion': assertion,
+    };
+    delete upstreamHeaders.authorization;
+    if (humanDefense.enableDlp) {
+      upstreamHeaders['accept-encoding'] = 'identity';
+    }
+
+    const proxyReq = transport.request(
       {
         hostname: upstreamUrl.hostname,
-        port: upstreamUrl.port || 80,
+        port: upstreamUrl.port || (isHttps ? 443 : 80),
         path: strippedPath,
         method: req.method,
-        headers: {
-          ...req.headers,
-          host: upstreamUrl.host,
-          'x-zt-identity': identity.sub,
-          'x-zt-role': identity.role,
-          'x-zt-session': identity.sid,
-          'x-zt-cert-serial': identity.certSerial,
-          'x-zt-assertion': assertion,
-        },
+        headers: upstreamHeaders,
       },
       (proxyRes) => {
         const contentType = String(proxyRes.headers['content-type'] || '');
@@ -190,12 +230,14 @@ export function createZeroTrustGateway(customConfig = {}) {
         if (humanDefense.enableDlp && isTextOrJson) {
           const chunks = [];
           let totalBytes = 0;
+          let overflowed = false;
           proxyRes.on('data', (c) => {
+            if (overflowed) return;
             totalBytes += c.length;
-            if (totalBytes <= humanDefense.maxResponseBytes) chunks.push(c);
-          });
-          proxyRes.on('end', () => {
             if (totalBytes > humanDefense.maxResponseBytes) {
+              overflowed = true;
+              chunks.length = 0;
+              proxyRes.destroy();
               audit.log({
                 eventType: 'DLP_BULK_EXFILTRATION_BLOCKED',
                 severity: 'critical',
@@ -205,9 +247,15 @@ export function createZeroTrustGateway(customConfig = {}) {
                 outcome: 'BLOCKED',
                 details: { totalBytes, cap: humanDefense.maxResponseBytes },
               });
-              sendJson(res, 403, { ok: false, error: 'DLP_BULK_EXPORT_BLOCKED' });
+              if (!res.headersSent) {
+                sendJson(res, 403, { ok: false, error: 'DLP_BULK_EXPORT_BLOCKED' });
+              }
               return;
             }
+            chunks.push(c);
+          });
+          proxyRes.on('end', () => {
+            if (overflowed) return;
             const rawText = Buffer.concat(chunks).toString('utf8');
             const { text: cleanText, redactedCount } = humanDefense.redactPayload(rawText);
             if (redactedCount > 0) {
@@ -226,9 +274,29 @@ export function createZeroTrustGateway(customConfig = {}) {
             delete headers['content-length'];
             delete headers['transfer-encoding'];
             if (redactedCount > 0) headers['x-zt-dlp-redacted'] = String(redactedCount);
-            res.writeHead(proxyRes.statusCode || 502, { ...headers, 'content-length': outBuf.length });
-            res.end(outBuf);
+            if (!res.headersSent) {
+              res.writeHead(proxyRes.statusCode || 502, { ...headers, 'content-length': outBuf.length });
+              res.end(outBuf);
+            }
           });
+          return;
+        }
+
+        const declaredLength = Number(proxyRes.headers['content-length'] || 0);
+        if (declaredLength > humanDefense.maxResponseBytes) {
+          proxyRes.destroy();
+          audit.log({
+            eventType: 'DLP_BULK_EXFILTRATION_BLOCKED',
+            severity: 'critical',
+            identityId: identity.sub,
+            sessionId: identity.sid,
+            serviceId: service.id,
+            outcome: 'BLOCKED',
+            details: { totalBytes: declaredLength, cap: humanDefense.maxResponseBytes },
+          });
+          if (!res.headersSent) {
+            sendJson(res, 403, { ok: false, error: 'DLP_BULK_EXPORT_BLOCKED' });
+          }
           return;
         }
 
@@ -236,7 +304,28 @@ export function createZeroTrustGateway(customConfig = {}) {
           ...proxyRes.headers,
           'x-protected-by': 'Sovereign-Zero-Trust-Gateway',
         });
-        proxyRes.pipe(res);
+        let streamedBytes = 0;
+        proxyRes.on('data', (chunk) => {
+          streamedBytes += chunk.length;
+          if (streamedBytes > humanDefense.maxResponseBytes) {
+            proxyRes.destroy();
+            audit.log({
+              eventType: 'DLP_BULK_EXFILTRATION_BLOCKED',
+              severity: 'critical',
+              identityId: identity.sub,
+              sessionId: identity.sid,
+              serviceId: service.id,
+              outcome: 'BLOCKED',
+              details: { totalBytes: streamedBytes, cap: humanDefense.maxResponseBytes },
+            });
+            res.destroy();
+            return;
+          }
+          res.write(chunk);
+        });
+        proxyRes.on('end', () => {
+          if (!res.writableEnded) res.end();
+        });
       }
     );
 
@@ -250,7 +339,9 @@ export function createZeroTrustGateway(customConfig = {}) {
         outcome: 'ERROR',
         details: { error: err.message },
       });
-      sendJson(res, 502, { ok: false, error: 'UPSTREAM_UNREACHABLE' });
+      if (!res.headersSent) {
+        sendJson(res, 502, { ok: false, error: 'UPSTREAM_UNREACHABLE' });
+      }
     });
 
     if (rawBody) proxyReq.write(rawBody);
@@ -260,10 +351,17 @@ export function createZeroTrustGateway(customConfig = {}) {
   const isolateAdminPlane = Boolean(config.isolateAdminPlane || process.env.ZT_ADMIN_PORT);
 
   const createRequestHandler = (plane) => async (req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    const pathname = url.pathname;
-    const clientIp = getClientIp(req);
-    const deviceFingerprint = getDeviceFingerprint(req);
+    try {
+      let url;
+      try {
+        url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'INVALID_REQUEST_URL' });
+        return;
+      }
+      const pathname = url.pathname;
+      const clientIp = getClientIp(req);
+      const deviceFingerprint = getDeviceFingerprint(req);
 
     // 0. Threat Intelligence IP IoC Pre-Filter (blocks known malicious IPs before auth)
     const ipThreat = threatIntel.checkIp(clientIp);
@@ -403,18 +501,30 @@ export function createZeroTrustGateway(customConfig = {}) {
 
     // 2b-ter. Enterprise Direct LDAP / Active Directory Bind Endpoint
     if (req.method === 'POST' && pathname === '/auth/ldap/bind') {
-      let body;
-      try {
-        body = JSON.parse(rawBody || '{}');
-      } catch {
+      const parsed = safeJsonParse(rawBody);
+      if (!parsed.ok) {
         sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
         return;
+      }
+      const body = parsed.data;
+      let targetLdapHost = config.ldapHost || null;
+      let targetLdapPort = config.ldapPort || 389;
+      if (body.ldapHost) {
+        const requestedHost = String(body.ldapHost).trim();
+        const isLoopback = requestedHost === '127.0.0.1' || requestedHost === '::1';
+        const matchesConfig = Boolean(config.ldapHost && requestedHost === config.ldapHost);
+        if (!isLoopback && !matchesConfig) {
+          sendJson(res, 403, { ok: false, error: 'LDAP_HOST_NOT_ALLOWED' });
+          return;
+        }
+        targetLdapHost = requestedHost;
+        if (body.ldapPort) targetLdapPort = Number(body.ldapPort) || targetLdapPort;
       }
       const result = await ldap.authenticate({
         dn: body.dn,
         password: body.password,
-        ldapHost: body.ldapHost || null,
-        ldapPort: body.ldapPort || 389,
+        ldapHost: targetLdapHost,
+        ldapPort: targetLdapPort,
         clientIp,
         deviceFingerprint,
       });
@@ -424,13 +534,12 @@ export function createZeroTrustGateway(customConfig = {}) {
 
     // 2c. Browser WebAuthn / Passkey Challenge Options
     if (req.method === 'POST' && pathname === '/auth/webauthn/options') {
-      let body;
-      try {
-        body = JSON.parse(rawBody || '{}');
-      } catch {
+      const parsed = safeJsonParse(rawBody);
+      if (!parsed.ok) {
         sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
         return;
       }
+      const body = parsed.data;
       const ch = ca.createChallenge(body.identityId || 'admin-01');
       if (!ch.ok) {
         sendJson(res, 403, ch);
@@ -447,19 +556,19 @@ export function createZeroTrustGateway(customConfig = {}) {
     }
 
     if (req.method === 'POST' && pathname === '/auth/webauthn/verify') {
-      let body;
-      try {
-        body = JSON.parse(rawBody || '{}');
-      } catch {
+      const parsed = safeJsonParse(rawBody);
+      if (!parsed.ok) {
         sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
         return;
       }
+      const body = parsed.data;
+      const expectedOrigin = config.webauthnOrigin || body.expectedOrigin;
       const result = ca.verifyWebAuthnAssertion({
         identityId: body.identityId,
         clientDataJSONBase64: body.clientDataJSONBase64,
         authenticatorDataBase64: body.authenticatorDataBase64,
         signatureBase64: body.signatureBase64,
-        expectedOrigin: body.expectedOrigin,
+        expectedOrigin,
         clientIp,
         deviceFingerprint,
       });
@@ -486,20 +595,28 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
       // Admin Dashboard Login (HttpOnly; SameSite=Strict Cookie + CSRF Token)
       if (req.method === 'POST' && pathname === '/api/admin/login') {
-        let body;
-        try {
-          body = JSON.parse(rawBody || '{}');
-        } catch {
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
           sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
           return;
         }
+        const body = parsed.data;
         if (!body.adminKey || !constantTimeEqual(String(body.adminKey), String(config.adminApiKey))) {
           sendJson(res, 401, { ok: false, error: 'INVALID_ADMIN_KEY' });
           return;
         }
+        const now = Date.now();
+        for (const [k, s] of adminSessions.entries()) {
+          if (now > s.expiresAt) adminSessions.delete(k);
+        }
+        while (adminSessions.size >= 1000) {
+          const oldestKey = adminSessions.keys().next().value;
+          if (oldestKey === undefined) break;
+          adminSessions.delete(oldestKey);
+        }
         const sid = crypto.randomBytes(24).toString('hex');
         const csrfToken = crypto.randomBytes(16).toString('hex');
-        adminSessions.set(sid, { csrfToken, expiresAt: Date.now() + 60 * 60 * 1000 });
+        adminSessions.set(sid, { csrfToken, expiresAt: now + 60 * 60 * 1000 });
         const secureFlag = config.tls ? '; Secure' : '';
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -592,7 +709,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/tcp/tunnel') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         if (!body.targetHost || !body.targetPort) {
           sendJson(res, 400, { ok: false, error: 'TARGET_HOST_AND_PORT_REQUIRED' });
           return;
@@ -618,7 +740,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/threat-intel/sync') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         const status = threatIntel.loadFeed(body);
         audit.log({
           eventType: 'THREAT_INTEL_SYNCED',
@@ -631,7 +758,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/tcp/close') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         const closed = tcpProxy.closeTunnel(body.tunnelId, body.reason || 'manual_close');
         sendJson(res, closed ? 200 : 404, { ok: closed });
         return;
@@ -660,16 +792,37 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/services') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         if (!body.id || !body.prefix || !body.target) {
           sendJson(res, 400, { ok: false, error: 'ID_PREFIX_TARGET_REQUIRED' });
           return;
         }
+        const svcId = String(body.id).trim();
+        if (!svcId || svcId === '__proto__' || svcId === 'constructor' || svcId === 'prototype') {
+          sendJson(res, 400, { ok: false, error: 'INVALID_SERVICE_ID' });
+          return;
+        }
+        let targetUrl;
+        try {
+          targetUrl = new URL(body.target);
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'INVALID_SERVICE_TARGET' });
+          return;
+        }
+        if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+          sendJson(res, 400, { ok: false, error: 'INVALID_SERVICE_TARGET_SCHEME' });
+          return;
+        }
         const svc = {
-          id: body.id,
-          name: body.name || body.id,
-          prefix: body.prefix.startsWith('/') ? body.prefix : `/${body.prefix}`,
-          target: body.target,
+          id: svcId,
+          name: body.name || svcId,
+          prefix: String(body.prefix).startsWith('/') ? String(body.prefix) : `/${body.prefix}`,
+          target: targetUrl.toString().replace(/\/$/, ''),
           tier: body.tier || 'standard',
           requireJit: Boolean(body.requireJit),
           allowedRoles: Array.isArray(body.allowedRoles) ? body.allowedRoles : ['admin', 'operator'],
@@ -688,8 +841,13 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'DELETE' && pathname === '/api/services') {
-        const body = JSON.parse(rawBody || '{}');
-        if (!body.id || !config.services[body.id]) {
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
+        if (!body.id || !Object.prototype.hasOwnProperty.call(config.services, body.id)) {
           sendJson(res, 404, { ok: false, error: 'SERVICE_NOT_FOUND' });
           return;
         }
@@ -719,7 +877,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/identities') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         if (!body.id || !body.role) {
           sendJson(res, 400, { ok: false, error: 'ID_AND_ROLE_REQUIRED' });
           return;
@@ -750,7 +913,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'DELETE' && pathname === '/api/identities') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         if (!body.id || !ca.identities.has(body.id)) {
           sendJson(res, 404, { ok: false, error: 'IDENTITY_NOT_FOUND' });
           return;
@@ -769,7 +937,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/jit/decide') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         const result = policy.decideJitRequest(body.requestId, {
           approve: Boolean(body.approve),
           decidedBy: body.decidedBy || 'admin',
@@ -788,7 +961,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/egress/check') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         const decision = policy.evaluateEgress(body.targetHost);
         audit.log({
           eventType: 'EGRESS_CHECK',
@@ -801,7 +979,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/kill-switch/session') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         const revoked = ca.revokeSession(body.sessionId, body.reason || 'manual_kill_switch');
         audit.log({
           eventType: 'MANUAL_KILL_SWITCH_SESSION',
@@ -815,7 +998,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/kill-switch/identity') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         if (body.action === 'unfreeze') {
           ca.unfreezeIdentity(body.identityId);
           anomaly.resetRiskScore(body.identityId);
@@ -844,7 +1032,12 @@ export function createZeroTrustGateway(customConfig = {}) {
       }
 
       if (req.method === 'POST' && pathname === '/api/kill-switch/service') {
-        const body = JSON.parse(rawBody || '{}');
+        const parsed = safeJsonParse(rawBody);
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_JSON' });
+          return;
+        }
+        const body = parsed.data;
         if (body.action === 'unfreeze') {
           const ok = policy.unfreezeService(body.serviceId);
           sendJson(res, 200, { ok, status: 'active' });
@@ -1130,6 +1323,13 @@ export function createZeroTrustGateway(customConfig = {}) {
     });
 
     proxyToUpstream(req, res, { service, identity, rawBody });
+    } catch {
+      if (!res.headersSent) {
+        sendJson(res, 500, { ok: false, error: 'INTERNAL_GATEWAY_ERROR' });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
   };
 
   let server;
