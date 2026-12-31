@@ -1,6 +1,6 @@
 {
   "name": "sovereign-zero-trust-gateway",
-  "version": "1.5.1",
+  "version": "2.0.0",
   "description": "Sovereign On-Premise Zero-Trust & Auto Kill-Switch Control Plane",
   "license": "MIT",
   "type": "module",

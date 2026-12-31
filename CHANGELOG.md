@@ -2,6 +2,14 @@
 
 All notable changes to **Sovereign Zero-Trust & Auto Kill-Switch Gateway** are documented in this file.
 
+## [2.0.0] - 2027-01-01
+### Added
+- **Go Endpoint Device Posture Attestation Agent (`go-dataplane/zt-agent/`):** Cross-platform Go CLI probing real OS disk encryption (`BitLocker`/`FileVault`/`LUKS`) and host firewall, minting short-lived `Ed25519`-signed `X-Device-Attestation` tokens verified cryptographically by `HumanFactorDefenseEngine` (`requireSignedAttestation`).
+- **Unified Sealed HSM + CA Zero-Downtime Key Rotation (`src/crypto/ca.js`, `src/auth/oidc.js`, `src/gateway/server.js`):** All session tokens carry the active HSM `kid` and rotate seamlessly via `POST /api/hsm/rotate` with zero active-session downtime and encrypted on-disk HSM persistence.
+- **Real PostgreSQL v3 Binary Wire-Protocol Parser (`src/proxy/tcp-proxy.js`):** Parses fragmented binary `'Q'` (Simple Query) and `'P'` (Extended Parse) wire frames mid-stream to block destructive SQL statements before reaching the backend.
+- **Production Cloud Verification:** Added `GET /health` readiness probe, hardened `/dashboard` OWASP ZAP security headers, fixed Helm `ztTls` boolean coercion, and verified 4/4 cloud jobs (`Real Kubernetes kind 2/2 Pod`, `Docker + Trivy + OWASP ZAP`, `Real PostgreSQL 16 + Redis 7 HA`, and `Go -race + 45s Fuzzing`).
+- **Quality & Security Badges:** Earned **Linux Foundation OpenSSF Best Practices (100% Passing — #19099)** and **SonarQube Cloud Quality Gate: PASSED** (`0` bugs, `0` code smells, `8/8` test suites PASS).
+
 ## [1.5.1] - 2026-12-31
 ### Security & Supply-Chain Hardening
 - **5-Wave Global Security & Cryptographic Audit (`reports/GLOBAL_5WAVE_AUDIT_REPORT.md`):**

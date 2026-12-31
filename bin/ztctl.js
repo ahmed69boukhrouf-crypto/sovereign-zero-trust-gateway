@@ -69,7 +69,7 @@ async function main() {
   const defaultUrl = sanitizeGatewayUrl(flags.url || process.env.ZT_URL || 'http://127.0.0.1:8443');
 
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
-    console.log(`ztctl — Sovereign Zero-Trust CLI v1.5.1
+    console.log(`ztctl — Sovereign Zero-Trust CLI v2.0.0
 Commands:
   login   --url <url> --id <identityId> --key <privateKey.pem> [--device <fp>]
   jit     --service <serviceId> [--minutes 15] [--reason "..."]
