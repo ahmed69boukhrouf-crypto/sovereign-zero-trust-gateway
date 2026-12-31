@@ -45,7 +45,13 @@ function sanitizeGatewayUrl(rawUrl) {
 function sanitizeFilePath(rawPath) {
   const s = String(rawPath || '');
   if (!s || s.includes('\0')) throw new Error('Invalid file path');
-  return path.resolve(s);
+  const resolved = path.resolve(s);
+  const allowedRoots = [path.resolve(process.cwd()), path.resolve(os.homedir()), path.resolve(os.tmpdir())];
+  const isAllowed = allowedRoots.some((root) => resolved === root || resolved.startsWith(root + path.sep));
+  if (!isAllowed) {
+    throw new Error('File path must reside within the working directory, home directory, or temp directory');
+  }
+  return resolved;
 }
 
 function getSessionFile(flags) {

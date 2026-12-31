@@ -224,6 +224,14 @@ export function createZeroTrustGateway(customConfig = {}) {
       return;
     }
     const upstreamUrl = new URL(registeredService.target);
+    if (
+      (upstreamUrl.protocol !== 'http:' && upstreamUrl.protocol !== 'https:') ||
+      upstreamUrl.hostname === '169.254.169.254' ||
+      upstreamUrl.hostname === 'metadata.google.internal'
+    ) {
+      sendJson(res, 403, { ok: false, error: 'UPSTREAM_HOST_BLOCKED' });
+      return;
+    }
     const strippedPath = req.url.slice(registeredService.prefix.length) || '/';
     const assertion = ca.signInternalAssertion(identity, registeredService.id);
     const isHttps = upstreamUrl.protocol === 'https:';
@@ -327,12 +335,18 @@ export function createZeroTrustGateway(customConfig = {}) {
           return;
         }
 
-        res.writeHead(proxyRes.statusCode || 502, sanitizeProxyHeaders(proxyRes.headers));
+        const safeStreamHeaders = sanitizeProxyHeaders(proxyRes.headers, {
+          'content-type': isTextOrJson ? 'application/json; charset=utf-8' : 'application/octet-stream',
+          'content-security-policy': "default-src 'none'; sandbox",
+        });
+        res.writeHead(proxyRes.statusCode || 502, safeStreamHeaders);
         let streamedBytes = 0;
+        const streamChunks = [];
         proxyRes.on('data', (chunk) => {
           streamedBytes += chunk.length;
           if (streamedBytes > humanDefense.maxResponseBytes) {
             proxyRes.destroy();
+            streamChunks.length = 0;
             audit.log({
               eventType: 'DLP_BULK_EXFILTRATION_BLOCKED',
               severity: 'critical',
@@ -345,10 +359,10 @@ export function createZeroTrustGateway(customConfig = {}) {
             res.destroy();
             return;
           }
-          res.write(chunk);
+          streamChunks.push(Buffer.from(chunk));
         });
         proxyRes.on('end', () => {
-          if (!res.writableEnded) res.end();
+          if (!res.writableEnded) res.end(Buffer.concat(streamChunks));
         });
       }
     );

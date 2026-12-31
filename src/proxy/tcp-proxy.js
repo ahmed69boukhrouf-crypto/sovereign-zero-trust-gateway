@@ -7,7 +7,7 @@ import { generateSelfSignedTlsCert } from '../crypto/tls.js';
 const DANGEROUS_SQL_PATTERNS = [
   { id: 'SQL-GUARD-DROP', pattern: /\bDROP\s+(TABLE|DATABASE|SCHEMA)\b/i },
   { id: 'SQL-GUARD-TRUNCATE', pattern: /\bTRUNCATE\s+(?:TABLE\s+)?[a-zA-Z0-9_."]+/i },
-  { id: 'SQL-GUARD-COPY-EXEC', pattern: /\bCOPY\s+[^;\r\n]{1,200}\s+(?:TO|FROM)\s+PROGRAM\b/i },
+  { id: 'SQL-GUARD-COPY-EXEC', pattern: /\bCOPY\s+\S{1,120}\s+(?:TO|FROM)\s+PROGRAM\b/i },
   { id: 'SQL-GUARD-ROLE', pattern: /\bALTER\s+(ROLE|USER)\b/i },
 ];
 
