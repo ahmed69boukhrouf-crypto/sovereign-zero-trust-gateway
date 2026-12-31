@@ -128,7 +128,11 @@ export function createZeroTrustGateway(customConfig = {}) {
     }
   }
   const audit = new TamperEvidentAuditLogger(config.auditLogPath, store);
-  const ca = new SovereignIdentityAuthority(config, store);
+  const hsm = new SovereignHsmVault({
+    vaultPath: config.hsmVaultPath || (config.caKeyPath ? `${config.caKeyPath}.hsm.json` : null),
+    passphrase: config.adminApiKey,
+  });
+  const ca = new SovereignIdentityAuthority(config, store, hsm);
   const policy = new PolicyEngine(config, store);
   const waf = new VirtualPatchingWaf(config);
   const k8sGuard = new KubernetesApiGuard();
@@ -157,10 +161,6 @@ export function createZeroTrustGateway(customConfig = {}) {
   const oidc = new OidcFederationAdapter({ config, ca, audit });
   const saml = new Saml2FederationAdapter({ config, ca, audit });
   const ldap = new LdapActiveDirectoryAdapter({ config, ca, audit });
-  const hsm = new SovereignHsmVault({
-    vaultPath: config.hsmVaultPath || null,
-    passphrase: config.adminApiKey,
-  });
   const adminSessions = new Map(); // cookieId -> { csrfToken, expiresAt }
 
   function constantTimeEqual(a, b) {
@@ -1169,7 +1169,11 @@ export function createZeroTrustGateway(customConfig = {}) {
     const identity = auth.payload;
 
     // 4a-bis. Human-Factor Defenses: Device Posture, Impossible Travel, & Canary Honeytoken Trap
-    const posture = humanDefense.checkDevicePosture(req.headers['x-device-posture']);
+    const identityObj = ca.identities.get(identity.sub);
+    const posture = humanDefense.checkDevicePosture(req.headers['x-device-posture'], {
+      attestationHeader: req.headers['x-device-attestation'] || null,
+      publicKey: identityObj ? identityObj.publicKey : null,
+    });
     if (!posture.compliant) {
       audit.log({
         eventType: 'DEVICE_POSTURE_DENIED',

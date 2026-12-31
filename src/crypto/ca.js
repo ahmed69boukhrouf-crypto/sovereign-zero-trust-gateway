@@ -10,17 +10,20 @@ import path from 'node:path';
  * - Maintains instant revocation lists for Auto/Manual Kill-Switch
  */
 export class SovereignIdentityAuthority {
-  constructor(config, store = null) {
+  constructor(config, store = null, hsm = null) {
     this.config = config;
     this.store = store;
+    this.hsm = hsm;
     const { publicKey, privateKey } = this._loadOrCreateCaKeyPair();
     this.caPublicKey = publicKey;
     this.caPrivateKey = privateKey;
-    this.caFingerprint = crypto
-      .createHash('sha256')
-      .update(publicKey.export({ type: 'spki', format: 'der' }))
-      .digest('hex')
-      .slice(0, 16);
+    this.caFingerprint = this.hsm
+      ? this.hsm.getActivePublicKeyFingerprint()
+      : crypto
+          .createHash('sha256')
+          .update(publicKey.export({ type: 'spki', format: 'der' }))
+          .digest('hex')
+          .slice(0, 16);
 
     // Registered hardware-bound / FIDO2 identities (Ed25519 public keys)
     this.identities = new Map();
@@ -177,11 +180,29 @@ export class SovereignIdentityAuthority {
     return this._mintSession(identity, { clientIp, deviceFingerprint });
   }
 
+  _signPayloadB64(payloadB64) {
+    const dataBuf = Buffer.from(payloadB64, 'utf8');
+    if (this.hsm) {
+      return this.hsm.sign(dataBuf).signature.toString('base64url');
+    }
+    return crypto.sign(null, dataBuf, this.caPrivateKey).toString('base64url');
+  }
+
+  _verifyPayloadB64(payloadB64, sigB64, keyId = null) {
+    const dataBuf = Buffer.from(payloadB64, 'utf8');
+    const sigBuf = Buffer.from(sigB64, 'base64url');
+    if (this.hsm) {
+      return this.hsm.verify(dataBuf, sigBuf, keyId);
+    }
+    return crypto.verify(null, dataBuf, this.caPublicKey, sigBuf);
+  }
+
   _mintSession(identity, { clientIp, deviceFingerprint }) {
     const now = Date.now();
     const sessionId = `ses_${crypto.randomBytes(12).toString('hex')}`;
     const certSerial = `crt_${crypto.randomBytes(8).toString('hex')}`;
     const expiresAt = now + this.config.sessionTtlMs;
+    const hsmStatus = this.hsm ? this.hsm.status() : null;
 
     const payload = {
       sid: sessionId,
@@ -189,7 +210,8 @@ export class SovereignIdentityAuthority {
       role: identity.role,
       vendorScope: identity.vendorScope,
       certSerial,
-      ca: this.caFingerprint,
+      ca: hsmStatus ? hsmStatus.fingerprint : this.caFingerprint,
+      kid: hsmStatus ? hsmStatus.activeKeyId : null,
       ip: clientIp,
       dev: deviceFingerprint,
       iat: now,
@@ -197,7 +219,7 @@ export class SovereignIdentityAuthority {
     };
 
     const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
-    const sig = crypto.sign(null, Buffer.from(payloadB64, 'utf8'), this.caPrivateKey).toString('base64url');
+    const sig = this._signPayloadB64(payloadB64);
     const token = `${payloadB64}.${sig}`;
 
     const sessionRecord = {
@@ -306,47 +328,7 @@ export class SovereignIdentityAuthority {
       return { ok: false, error: 'INVALID_SIGNATURE' };
     }
 
-    const now = Date.now();
-    const sessionId = `ses_${crypto.randomBytes(12).toString('hex')}`;
-    const certSerial = `crt_${crypto.randomBytes(8).toString('hex')}`;
-    const expiresAt = now + this.config.sessionTtlMs;
-
-    const payload = {
-      sid: sessionId,
-      sub: identity.id,
-      role: identity.role,
-      vendorScope: identity.vendorScope,
-      certSerial,
-      ca: this.caFingerprint,
-      ip: clientIp,
-      dev: deviceFingerprint,
-      iat: now,
-      exp: expiresAt,
-    };
-
-    const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
-    const sig = crypto.sign(null, Buffer.from(payloadB64, 'utf8'), this.caPrivateKey).toString('base64url');
-    const token = `${payloadB64}.${sig}`;
-
-    const sessionRecord = {
-      sessionId,
-      certSerial,
-      identityId: identity.id,
-      name: identity.name,
-      role: identity.role,
-      vendorScope: identity.vendorScope,
-      clientIp,
-      deviceFingerprint,
-      issuedAt: new Date(now).toISOString(),
-      expiresAt: new Date(expiresAt).toISOString(),
-      expiresAtMs: expiresAt,
-      status: 'active',
-    };
-
-    this.sessions.set(sessionId, sessionRecord);
-    if (this.store) this.store.saveSession(sessionRecord);
-
-    return { ok: true, token, session: sessionRecord };
+    return this._mintSession(identity, { clientIp, deviceFingerprint });
   }
 
   /**
@@ -365,25 +347,20 @@ export class SovereignIdentityAuthority {
       return { ok: false, error: 'MISSING_OR_MALFORMED_TOKEN' };
     }
     const [payloadB64, sigB64] = parts;
-    let validSig = false;
-    try {
-      validSig = crypto.verify(
-        null,
-        Buffer.from(payloadB64, 'utf8'),
-        this.caPublicKey,
-        Buffer.from(sigB64, 'base64url')
-      );
-    } catch {
-      validSig = false;
-    }
-    if (!validSig) return { ok: false, error: 'INVALID_TOKEN_SIGNATURE' };
-
     let payload;
     try {
       payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
     } catch {
       return { ok: false, error: 'CORRUPT_TOKEN_PAYLOAD' };
     }
+
+    let validSig = false;
+    try {
+      validSig = this._verifyPayloadB64(payloadB64, sigB64, payload.kid || null);
+    } catch {
+      validSig = false;
+    }
+    if (!validSig) return { ok: false, error: 'INVALID_TOKEN_SIGNATURE' };
 
     if (typeof payload.exp !== 'number' || Date.now() > payload.exp) {
       return { ok: false, error: 'SESSION_EXPIRED', sessionId: payload.sid, identityId: payload.sub };

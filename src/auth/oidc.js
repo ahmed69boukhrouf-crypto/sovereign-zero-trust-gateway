@@ -208,13 +208,15 @@ export class OidcFederationAdapter {
     const certSerial = `crt_${crypto.randomBytes(8).toString('hex')}`;
     const expiresAt = now + this.config.sessionTtlMs;
 
+    const hsmStatus = this.ca.hsm ? this.ca.hsm.status() : null;
     const payload = {
       sid: sessionId,
       sub: identity.id,
       role: identity.role,
       vendorScope: identity.vendorScope,
       certSerial,
-      ca: this.ca.caFingerprint,
+      ca: hsmStatus ? hsmStatus.fingerprint : this.ca.caFingerprint,
+      kid: hsmStatus ? hsmStatus.activeKeyId : null,
       ip: clientIp,
       dev: deviceFingerprint,
       idp: claims.iss,
@@ -223,7 +225,7 @@ export class OidcFederationAdapter {
     };
 
     const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-    const sig = crypto.sign(null, Buffer.from(encoded, 'utf8'), this.ca.caPrivateKey).toString('base64url');
+    const sig = this.ca._signPayloadB64(encoded);
     const token = `${encoded}.${sig}`;
 
     const sessionRecord = {

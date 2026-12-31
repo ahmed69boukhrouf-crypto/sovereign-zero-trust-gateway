@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
+
 /**
- * v1.5.0: Human-Factor & Insider-Threat Defense Engine (Zero Dependencies).
+ * v2.0.0: Human-Factor & Insider-Threat Defense Engine (Zero Dependencies).
  * Neutralizes human mistakes, phished accounts, and malicious insiders via:
  * 1. Inline DLP / PII & Secret Masking on proxied responses
  * 2. Canary Honeytoken Traps (instant 100-risk Auto Kill-Switch on decoy paths)
- * 3. Device Posture Enforcement & Impossible Travel Detection
+ * 3. Cryptographic Ed25519 Device Posture Attestation (zt-agent) & Impossible Travel Detection
  */
 
 const CANARY_PATHS = [
@@ -19,6 +21,8 @@ export class HumanFactorDefenseEngine {
     this.enableDlp = Boolean(config.enableDlp ?? true);
     this.maxResponseBytes = Number(config.maxResponseBytes || 2 * 1024 * 1024); // 2MB anti-bulk export cap
     this.enforceDevicePosture = Boolean(config.enforceDevicePosture || false);
+    this.requireSignedAttestation = Boolean(config.requireSignedAttestation || false);
+    this.attestationMaxAgeMs = Number(config.attestationMaxAgeMs || 5 * 60 * 1000);
     this.impossibleTravelWindowMs = Number(config.impossibleTravelWindowMs || 30 * 60 * 1000); // 30 minutes
     this.lastLocation = new Map(); // identityId -> { country, ts }
   }
@@ -46,10 +50,59 @@ export class HumanFactorDefenseEngine {
   }
 
   /**
-   * 2. Device Posture Verification (ensures disk encryption & OS patch compliance).
+   * 2. Cryptographic Device Posture Verification:
+   * - Supports Ed25519-signed `X-Device-Attestation` tokens minted by `zt-agent` (anti-spoofing).
+   * - Falls back to `X-Device-Posture` header only when `requireSignedAttestation` is false.
    */
-  checkDevicePosture(postureHeader) {
-    if (!this.enforceDevicePosture) return { compliant: true };
+  verifyDeviceAttestation(attestationToken, publicKey, nowMs = Date.now()) {
+    if (typeof attestationToken !== 'string' || !attestationToken.includes('.')) {
+      return { compliant: false, reason: 'DEVICE_ATTESTATION_MISSING' };
+    }
+    const parts = attestationToken.split('.');
+    if (parts.length !== 2 || !publicKey) {
+      return { compliant: false, reason: 'DEVICE_ATTESTATION_MALFORMED' };
+    }
+    const [payloadB64, sigB64] = parts;
+    let validSig = false;
+    try {
+      validSig = crypto.verify(
+        null,
+        Buffer.from(payloadB64, 'utf8'),
+        publicKey,
+        Buffer.from(sigB64, 'base64url')
+      );
+    } catch {
+      validSig = false;
+    }
+    if (!validSig) return { compliant: false, reason: 'DEVICE_ATTESTATION_INVALID_SIG' };
+
+    let claims;
+    try {
+      claims = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    } catch {
+      return { compliant: false, reason: 'DEVICE_ATTESTATION_CORRUPT' };
+    }
+    if (
+      typeof claims.exp !== 'number' ||
+      typeof claims.iat !== 'number' ||
+      nowMs > claims.exp ||
+      nowMs - claims.iat > this.attestationMaxAgeMs
+    ) {
+      return { compliant: false, reason: 'DEVICE_ATTESTATION_EXPIRED' };
+    }
+    if (!claims.diskEncrypted) return { compliant: false, reason: 'DEVICE_DISK_UNENCRYPTED' };
+    if (!claims.osPatched) return { compliant: false, reason: 'DEVICE_OS_UNPATCHED' };
+    return { compliant: true, attested: true, claims };
+  }
+
+  checkDevicePosture(postureHeader, { attestationHeader = null, publicKey = null } = {}) {
+    if (!this.enforceDevicePosture && !this.requireSignedAttestation) return { compliant: true };
+    if (attestationHeader) {
+      return this.verifyDeviceAttestation(attestationHeader, publicKey);
+    }
+    if (this.requireSignedAttestation) {
+      return { compliant: false, reason: 'DEVICE_ATTESTATION_REQUIRED' };
+    }
     const raw = String(postureHeader || '');
     const encrypted = /diskEncrypted=true/i.test(raw);
     const patched = /osPatched=true/i.test(raw);
@@ -59,7 +112,7 @@ export class HumanFactorDefenseEngine {
         reason: !encrypted ? 'DEVICE_DISK_UNENCRYPTED' : 'DEVICE_OS_UNPATCHED',
       };
     }
-    return { compliant: true };
+    return { compliant: true, attested: false };
   }
 
   /**

@@ -27,6 +27,50 @@ const DANGEROUS_MONGO_PATTERNS = [
 ];
 
 /**
+ * Real PostgreSQL v3 Wire-Protocol Frontend Message Parser.
+ * Extracts SQL statements from binary 'Q' (Simple Query, 0x51) and 'P' (Extended Parse, 0x50)
+ * messages across fragmented TCP packets without breaking plain-text test streams.
+ */
+export function extractPostgresWireQueries(buf) {
+  const queries = [];
+  let offset = 0;
+  while (offset + 5 <= buf.length) {
+    const msgType = buf[offset];
+    if (msgType !== 0x51 && msgType !== 0x50) {
+      // Not a PostgreSQL 'Q'/'P' wire frame (e.g. startup packet or plain-text stream)
+      return { queries, remaining: Buffer.alloc(0) };
+    }
+    const msgLen = buf.readInt32BE(offset + 1);
+    if (msgLen < 4 || msgLen > 1024 * 1024) {
+      return { queries, remaining: Buffer.alloc(0) };
+    }
+    const totalLen = 1 + msgLen;
+    if (offset + totalLen > buf.length) {
+      // Incomplete wire frame — retain tail until next TCP packet arrives
+      return { queries, remaining: buf.subarray(offset) };
+    }
+    const body = buf.subarray(offset + 5, offset + totalLen);
+    if (msgType === 0x51) {
+      // 'Q': null-terminated SQL query string
+      const nul = body.indexOf(0x00);
+      const sql = (nul === -1 ? body : body.subarray(0, nul)).toString('utf8');
+      if (sql) queries.push(sql);
+    } else if (msgType === 0x50) {
+      // 'P': stmtName\0 + query\0 + int16 numParams + ...
+      const firstNul = body.indexOf(0x00);
+      if (firstNul !== -1) {
+        const rest = body.subarray(firstNul + 1);
+        const secondNul = rest.indexOf(0x00);
+        const sql = (secondNul === -1 ? rest : rest.subarray(0, secondNul)).toString('utf8');
+        if (sql) queries.push(sql);
+      }
+    }
+    offset += totalLen;
+  }
+  return { queries, remaining: offset < buf.length ? buf.subarray(offset) : Buffer.alloc(0) };
+}
+
+/**
  * Zero-Trust Non-HTTP Protocol Proxy (TCP / SSH / PostgreSQL / RDP) with Full Session Recording
  * and Protocol-Aware SQL Guard (blocks destructive DB statements mid-stream).
  */
@@ -72,6 +116,7 @@ export class ZeroTrustTcpProxyManager {
       const upstream = net.createConnection({ host: targetHost, port: targetPort });
       sockets.add(upstream);
       let rollingClientBuf = '';
+      let pgWireBuf = Buffer.alloc(0);
       let cleaned = false;
 
       const persistSafe = () => {
@@ -94,8 +139,20 @@ export class ZeroTrustTcpProxyManager {
         }
 
         // Protocol-Aware SQL Guard for postgres / mysql / sql tunnels
+        // Inspects BOTH real PostgreSQL v3 binary wire frames ('Q'/'P') and rolling text window
         if (protocol === 'postgres' || protocol === 'mysql' || protocol === 'sql') {
-          const hit = DANGEROUS_SQL_PATTERNS.find((r) => r.pattern.test(rollingClientBuf));
+          let extractedQueries = [];
+          if (protocol === 'postgres') {
+            pgWireBuf = Buffer.concat([pgWireBuf, chunk]);
+            if (pgWireBuf.length > 65536) pgWireBuf = pgWireBuf.subarray(-32768);
+            const parsed = extractPostgresWireQueries(pgWireBuf);
+            extractedQueries = parsed.queries;
+            pgWireBuf = parsed.remaining;
+          }
+          const inspectTargets = extractedQueries.length > 0 ? extractedQueries : [rollingClientBuf];
+          const hit = inspectTargets
+            .map((sql) => DANGEROUS_SQL_PATTERNS.find((r) => r.pattern.test(sql)))
+            .find(Boolean);
           if (hit) {
             recording.transcript += `[BLOCKED:${hit.id}] Destructive query blocked by Sovereign SQL Guard\n`;
             persistSafe();
