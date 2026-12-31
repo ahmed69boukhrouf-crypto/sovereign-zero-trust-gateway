@@ -1,6 +1,6 @@
-# Official RFP Technical Specification Sheet (`v1.4.1`)
+# Official RFP Technical Specification Sheet (`v1.5.0`)
 
-**Product:** Sovereign Zero-Trust & Auto Kill-Switch Gateway (`v1.4.1`)  
+**Product:** Sovereign Zero-Trust & Auto Kill-Switch Gateway (`v1.5.0`)  
 **License:** MIT Open-Source (Community Edition) / Annual SLA License (Enterprise Sovereign Edition)  
 **Repository & Public Audits:** https://github.com/ahmed69boukhrouf-crypto/sovereign-zero-trust-gateway  
 **Interactive Simulator:** https://ahmed69boukhrouf-crypto.github.io/sovereign-zero-trust-gateway/  

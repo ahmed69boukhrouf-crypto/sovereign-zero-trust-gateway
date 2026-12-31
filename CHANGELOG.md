@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to **Sovereign Zero-Trust & Auto Kill-Switch Gateway** are documented in this file.
+
+## [1.5.0] - 2026-12-31
+### Added
+- **Human-Factor & Insider-Threat Defense Engine (`src/security/human-defense.js`):**
+  - Four-Eyes Dual-Control approval & No Self-Approval enforcement for critical `JIT` requests (`src/policy/engine.js`).
+  - Inline DLP & PII Masking (redacts credit cards, API secrets, and private keys in proxied responses + anti-bulk export cap).
+  - Canary Honeytoken Traps (`/.env`, `/backup.sql`, `/admin-passwords.txt`, `/id_rsa`) triggering instant 100-risk `Auto Kill-Switch`.
+  - Device Posture verification (`diskEncrypted=true;osPatched=true`) and Impossible Travel detection.
+  - Zero-friction actionable `ztctl jit` hints on `JIT_GRANT_REQUIRED`.
+- **Real-World Hardening:**
+  - WAF `monitor` (dry-run) mode and `wafAllowlistPaths` (`src/security/waf.js`).
+  - Deep Anti-Bypass Normalization in Node.js and Go (`deepNormalize` defeating double/triple URL encoding and SQL comment obfuscation).
+  - Real PostgreSQL 8-byte `SSLRequest` handshake (`--pg-ssl`) in `src/proxy/tcp-proxy.js` and `bin/ztctl.js`.
+- **OpenSSF Best Practices Governance:** Added `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and `CHANGELOG.md`.
+
+## [1.4.1] - 2026-12-31
+### Changed
+- Standardized entire repository, Admin Dashboard, and RFP specification (`docs/RFP_TECHNICAL_SPECIFICATION.md`) to 100% formal English.
+- Added printable 8-slide Executive Pitch Deck (`docs/deck.html`) on GitHub Pages.
+- Aligned `Dockerfile` to `golang:1.26-alpine` + `npm ci --omit=dev` + `bin/ztctl.js`, and wired automatic `ZT_ADMIN_PORT` listener in `src/index.js` and `src/cluster.js`.
+
+## [1.4.0] - 2026-12-30
+### Added
+- `ztctl` Operator & Developer CLI (`bin/ztctl.js`).
+- MongoDB / NoSQL Guard (`dropDatabase`, `dropCollection`, `deleteMany({})`, `$where`).
+- Isolated Management Plane Port (`isolateAdminPlane` / `ZT_ADMIN_PORT`).
+- 10-Vector Live Adversarial Gauntlet (`scripts/adversarial-gauntlet.js` + `.github/workflows/gauntlet.yml`).
+- Sustained Soak & Memory-Leak Stability Test (`scripts/soak-test.js`).
+- 24/7 Real-Time Critical Alert Webhook Notifier (`src/security/notifier.js`).
+
+## [1.3.0] - 2026-12-30
+### Added
+- TLS-Terminated SQL Guard, Kubernetes API Guard (`src/security/k8s-guard.js`), Threat Intelligence & CISA KEV Feed (`src/security/threat-intel.js`), Go Data Plane L7 Adaptive Auto-Ban, Kubernetes Helm Chart, L3/L4 Anti-DDoS hardening guide, and Apache Guacamole RDP video recording sidecar.
+
+## [1.2.0] - 2026-12-30
+### Added
+- NIST SP 800-207 & OWASP ASVS L2/L3 Compliance Suite, CycloneDX 1.5 SBOM generator, 142,231 Go Native Fuzzing executions, GitHub CodeQL v4, OpenSSF Scorecard, and Dependabot.
+
+## [1.0.0] - 2026-12-30
+### Added
+- Initial release: Sovereign Control Plane (Node.js), Go High-Speed Data Plane & Real SSH-2.0 Bastion, Persistent SQLite + PostgreSQL (`pg`) Multi-Node HA, Redis RESP Kill-Switch Bus, WebAuthn/FIDO2, OIDC (`RS256/JWKS`), SAML 2.0, Direct LDAP v3, Sealed SoftHSM, SHA-256 Tamper-Evident Audit Chain, and Air-Gapped Offline Bundle.
